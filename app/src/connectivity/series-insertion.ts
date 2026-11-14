@@ -84,4 +84,3 @@ export function applySeriesInsertion(graph: dia.Graph, originalLinkId: string, c
     graph.stopBatch('series-insertion')
   }
 }
-
