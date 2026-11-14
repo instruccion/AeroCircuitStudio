@@ -1,0 +1,299 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aerocircuit.local/schemas/component-catalog-v1.json",
+  "title": "AeroCircuit Studio Component Catalog",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "catalogId",
+    "components"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "catalogId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/component"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "component": {
+      "type": "object",
+      "required": [
+        "id",
+        "currentRevisionId",
+        "revisions"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "currentRevisionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revisions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "revisionId",
+              "revision",
+              "version",
+              "createdAt",
+              "lifecycle",
+              "code",
+              "name",
+              "family",
+              "domains",
+              "ata",
+              "symbol",
+              "ports",
+              "parameters",
+              "behavior",
+              "failures",
+              "applicability",
+              "validation"
+            ],
+            "properties": {
+              "revisionId": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "version": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "lifecycle": {
+                "enum": [
+                  "draft",
+                  "in_review",
+                  "validated",
+                  "published",
+                  "rejected",
+                  "obsolete"
+                ]
+              },
+              "code": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "family": {
+                "type": "string"
+              },
+              "domains": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "electrical_power",
+                    "electrical_signal",
+                    "electronic",
+                    "hydraulic",
+                    "pneumatic",
+                    "fuel",
+                    "mechanical",
+                    "thermal",
+                    "control",
+                    "data"
+                  ]
+                }
+              },
+              "ata": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "manufacturer": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "manufacturerReference": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "symbol": {
+                "$ref": "#/$defs/graphic"
+              },
+              "ports": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "parameters": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "behavior": {
+                "type": "object"
+              },
+              "failures": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "applicability": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "validation": {
+                "type": "object"
+              },
+              "symbolVariants": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/graphicVariant"
+                }
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "graphic": {
+      "type": "object",
+      "required": [
+        "width",
+        "height",
+        "path",
+        "primitives",
+        "mirrorX",
+        "mirrorY"
+      ],
+      "properties": {
+        "width": {
+          "type": "number",
+          "minimum": 20
+        },
+        "height": {
+          "type": "number",
+          "minimum": 20
+        },
+        "path": {
+          "type": "string"
+        },
+        "level": {
+          "enum": [
+            1,
+            2,
+            3
+          ]
+        },
+        "mirrorX": {
+          "type": "boolean"
+        },
+        "mirrorY": {
+          "type": "boolean"
+        },
+        "primitives": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "type",
+              "points"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "enum": [
+                  "line",
+                  "polyline",
+                  "rect",
+                  "circle",
+                  "text"
+                ]
+              },
+              "points": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "portPositions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "x",
+              "y"
+            ],
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "variantId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "graphicVariant": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/graphic"
+        },
+        {
+          "type": "object",
+          "required": [
+            "variantId"
+          ],
+          "properties": {
+            "variantId": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    }
+  }
+}

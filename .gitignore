@@ -1,0 +1,48 @@
+# Dependencias y compilación
+node_modules/
+dist/
+build/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Credenciales y configuraciones sensibles
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Bases de datos y respaldos
+*.sqlite
+*.sqlite3
+*.db
+*.sql
+*.bak
+*.zip
+*.rar
+*.7z
+
+# Archivos temporales
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# Documentación técnica privada
+referencias/
+simbologia_fuentes/
+simbologia_convertida/
+
+# Datos y proyectos privados
+private/
+restricted/
+uploads/
+backups/
+local-projects/
+
+# Configuración local
+.vscode/settings.json
+.idea/
