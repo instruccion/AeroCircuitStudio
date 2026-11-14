@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import App from './App'
+import { CATALOG_STORAGE_KEY } from './component-catalog/catalog'
 
 afterEach(() => { cleanup(); localStorage.clear() })
 
@@ -27,6 +28,18 @@ describe('AeroCircuit Studio — Interfaz Profesional Visio-Style', () => {
     expect(screen.getByText('Mostrar')).toBeTruthy()
     expect(screen.getByText('Cuadrícula')).toBeTruthy()
     expect(screen.getByText('Ajustar a cuadrícula')).toBeTruthy()
+  })
+
+  it('expone configuración visual de conexiones sin escribir en el catálogo maestro', () => {
+    const catalogBefore = localStorage.getItem(CATALOG_STORAGE_KEY)
+    render(<App />)
+    fireEvent.click(screen.getByRole('checkbox', { name: /Animación visual de cables/ }))
+    fireEvent.change(screen.getByLabelText('Color de animación'), { target: { value: '#ff0000' } })
+    fireEvent.change(screen.getByRole('slider', { name: 'Velocidad de animación' }), { target: { value: '2.2' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Estado visual de conexión' }), { target: { value: 'indeterminate' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Dirección de animación' }), { target: { value: 'reverse' } })
+    expect(localStorage.getItem(CATALOG_STORAGE_KEY)).toBe(catalogBefore)
+    expect((screen.getByRole('checkbox', { name: /Animación visual de cables/ }) as HTMLInputElement).checked).toBe(true)
   })
 
   it('dispone del panel izquierdo con pestañas Biblioteca, Navegador y Proyecto', () => {

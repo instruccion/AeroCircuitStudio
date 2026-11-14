@@ -60,6 +60,7 @@ export interface WireConnection {
   source: PortEndpoint
   target: PortEndpoint
   domain: PhysicalDomain
+  interfaceId?: string
   route: 'orthogonal'
 }
 export interface JunctionDefinition { id: string; domain: PhysicalDomain; explicit: true }

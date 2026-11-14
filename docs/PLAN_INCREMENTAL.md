@@ -64,6 +64,16 @@ Las categorías indican el comportamiento implementado y las pruebas disponibles
 
 ## Incrementos siguientes
 
+### Conectividad e interacción inteligente — incremento C1 (2026-11-14)
+
+**Implementado localmente con alcance restringido:** interfaz de cable en el modelo semántico; drop sobre un único cable recto SVG M-L; vista previa con selector de pares de terminales si hay ambigüedad; sustitución por grafo JointJS y arreglo semántico bajo un snapshot undo/redo; rama, unión, interfaz incompleta/incompatible y ruta compleja rechazadas; lógica AND demostrativa con entradas configurables; overlay SVG animado configurable desde la cinta. Interacción V1 y la biblioteca maestra se mantienen separadas.
+
+**Límite explícito:** la detección se restringe a link único y ruta M-L recta; no reconoce una ruta ortogonal con esquinas, segmentos con vértices ni solapamientos. La vista previa es una tarjeta, no un fantasma sobre el lienzo. La puerta AND es un contrato lógico configurable, no un símbolo maestro insertable automáticamente en serie. El esquema sigue sin `netId` persistente; redes se vuelven a derivar de terminales. La animación está integrada a vistas JointJS renderizadas, pero falta validación visual interactiva de navegador.
+
+Pruebas automatizadas de este incremento: plan simple, par ambiguo y desambiguación, interfaces/dominios incompatibles, ramas/uniones y ruta compleja rechazadas, sustitución/round-trip de grafo, lógica AND con `unknown`/`high_impedance`, animación ortogonal y movimiento reducido, control de ajustes sin escritura del catálogo. Gates finales: `npm test -- --reporter=dot` — 52 pruebas en 8 archivos pasan; `npm run build` — TypeScript y Vite pasan con aviso de chunk de 887.95 kB (>500 kB); `npm run lint` — exit code 0. Validación visual/manual de navegador no ejecutada.
+
+**Siguiente incremento:** extender detección a rutas ortogonales por segmento y agregar vista previa anclada al lienzo; diseñar inserción de componentes con puertos input/output sin asumir causalidad física, después probar drag/rotación/guardado/undo-redo en navegador.
+
 ### CAD-1: verificación interactiva de planos
 
 Probar en navegador abrir/guardar, drag/drop, conexión de puertos, undo/redo, multihoja, cuadrícula, zoom/pan y exportación. Agregar E2E de topología y proteger la descarga/parseo de JSON con errores recuperables.

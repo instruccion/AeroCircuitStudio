@@ -1133,3 +1133,17 @@ button, input, select {
 .interaction-event-summary ol { max-height: 58px; margin: 2px 0 0; padding-left: 18px; overflow: auto; }
 .interaction-event-summary li { margin-bottom: 2px; }
 .interaction-ribbon button:disabled { cursor: not-allowed; opacity: .5; }
+
+.wire-animation-options { display: grid; grid-template-columns: auto auto; align-items: center; gap: 4px 8px; padding: 5px 7px; border: 1px solid #dbe3ea; border-radius: 3px; background: #fff; color: #475569; font-size: 10px; }
+.wire-animation-options label { display: flex; align-items: center; gap: 4px; }
+.wire-animation-options input[type="range"] { width: 68px; }
+.wire-animation-options input[type="color"] { width: 24px; height: 18px; padding: 0; border: 0; }
+.wire-animation-options select { max-width: 120px; font-size: 10px; }
+.wire-animation-options small { grid-column: 1 / -1; max-width: 240px; color: #7c4a03; }
+.series-insertion-preview { display: flex; align-items: center; gap: 14px; padding: 8px 14px; background: #eff6ff; border-top: 1px solid #bfdbfe; border-bottom: 1px solid #bfdbfe; color: #173b48; font-size: 11px; }
+.series-insertion-preview p { margin: 3px 0 0; color: #475569; }
+.series-insertion-preview svg { width: 90px; height: 52px; background: #fff; border: 1px solid #dbe3ea; }
+.series-insertion-preview .series-insertion-ports { display: flex; flex-direction: column; gap: 4px; margin-left: auto; }
+.series-insertion-preview button { padding: 6px 10px; border: 1px solid #0e7490; border-radius: 3px; background: #0e7490; color: #fff; cursor: pointer; }
+.series-insertion-preview button:last-child { background: #fff; color: #334155; border-color: #cbd5e1; }
+.series-insertion-preview button:disabled { opacity: .5; cursor: not-allowed; }

@@ -18,7 +18,7 @@ import {
 import { SnapshotHistory } from './history'
 import ComponentStudio from './ComponentStudio'
 import { CATALOG_UPDATED_EVENT, DEFAULT_CATALOG, localComponentRepository } from './component-catalog/catalog'
-import type { ComponentCatalog } from './component-catalog/types'
+import type { ComponentCatalog, ComponentPort } from './component-catalog/types'
 import { catalogRecordToSymbols } from './component-catalog/cad-adapter'
 import { connectionFromLink, createComponentCell } from './cad-operations'
 import { DEMO_PROJECT_CONFIG } from './defaultProject'
@@ -26,6 +26,8 @@ import { InteractionRibbon } from './interaction/InteractionRibbon'
 import { applyInteractionAction, createRuntimeComponentState } from './interaction/engine'
 import { renderInteractionOverlay } from './interaction/visual'
 import type { InteractionAction, InteractionEvent, RuntimeComponentState } from './interaction/contracts'
+import { renderWireAnimation, type WireVisualState } from './connectivity/visual-animation'
+import { applySeriesInsertion, isSimpleLineCandidate, planSeriesInsertion } from './connectivity/series-insertion'
 import './App.css'
 
 const GRID = 20
@@ -116,6 +118,17 @@ function makeJunction(x: number, y: number) {
   return cell
 }
 
+interface PendingSeriesInsertion {
+  definition: SymbolDefinition
+  instanceId: string
+  wireId: string
+  secondWireId: string
+  position: { x: number; y: number }
+  angle: number
+  portPairs: Array<[string, string]>
+  selectedPortPair: string
+}
+
 export default function App() {
   const [screen, setScreen] = useState<'editor' | 'components'>('editor')
   const [catalog, setCatalog] = useState<ComponentCatalog>(() => {
@@ -139,6 +152,8 @@ export default function App() {
   const sheetHistoriesRef = useRef<Record<string, SnapshotHistory<string>>>({})
   const activeSheetRef = useRef(DEMO_PROJECT_CONFIG.activeSheetId)
   const restoreRef = useRef(false)
+  const suppressHistoryRef = useRef(false)
+  const recordHistoryRef = useRef<() => void>(() => undefined)
   const snapRef = useRef(true)
   const translationRef = useRef({ x: 0, y: 0 })
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -183,11 +198,32 @@ export default function App() {
   const [historyAvailability, setHistoryAvailability] = useState({ undo: false, redo: false })
   const [clipboardAvailable, setClipboardAvailable] = useState(false)
   const [renderGraph, setRenderGraph] = useState<dia.Graph | null>(null)
+  const [wireAnimationEnabled, setWireAnimationEnabled] = useState(false)
+  const [wireAnimationColor, setWireAnimationColor] = useState('#0284c7')
+  const [wireAnimationSpeed, setWireAnimationSpeed] = useState(1.4)
+  const [wireAnimationDirection, setWireAnimationDirection] = useState<'forward' | 'reverse'>('forward')
+  const [wireVisualState, setWireVisualState] = useState<WireVisualState>('active')
+  const [pendingSeriesInsertion, setPendingSeriesInsertion] = useState<PendingSeriesInsertion | null>(null)
 
   useEffect(() => {
     interactionModeRef.current = activeRibbonTab === 'Interacción'
     designLockedRef.current = ['Interacción', 'Simulación', 'Troubleshooting'].includes(activeRibbonTab)
+    if (designLockedRef.current) setPendingSeriesInsertion(null)
   }, [activeRibbonTab])
+
+  useEffect(() => {
+    const paper = paperRef.current
+    const graph = graphRef.current
+    if (!paper || !graph) return
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    const designView = !['Interacción', 'Simulación', 'Troubleshooting'].includes(activeRibbonTab)
+    for (const link of graph.getLinks()) {
+      const view = paper.findViewByModel(link) as dia.LinkView | undefined
+      if (!view) continue
+      if (wireAnimationEnabled && designView) renderWireAnimation(view, { color: wireAnimationColor, speedSeconds: wireAnimationSpeed, direction: wireAnimationDirection, state: wireVisualState, reducedMotion })
+      else renderWireAnimation(view, { color: wireAnimationColor, speedSeconds: wireAnimationSpeed, direction: wireAnimationDirection, state: 'inactive', reducedMotion })
+    }
+  }, [revision, wireAnimationEnabled, wireAnimationColor, wireAnimationSpeed, wireAnimationDirection, wireVisualState, renderGraph, activeRibbonTab])
 
   // Load catalog updates
   useEffect(() => {
@@ -269,7 +305,7 @@ export default function App() {
     }
 
     const recordHistory = () => {
-      if (restoreRef.current) return
+      if (restoreRef.current || suppressHistoryRef.current) return
       componentsRef.current = readComponentInstances(graph)
       setComponentInstances(componentsRef.current)
       const snapshot = JSON.stringify({
@@ -286,6 +322,7 @@ export default function App() {
         setRevision((value) => value + 1)
       }
     }
+    recordHistoryRef.current = recordHistory
 
     historyRef.current = sheetHistoriesRef.current[DEMO_PROJECT_CONFIG.activeSheetId]
 
@@ -897,7 +934,71 @@ export default function App() {
     const definition = allSymbols.find((item) => item.id === id)
     if (!definition || !paperRef.current) return
     const point = paperRef.current.clientToLocalPoint({ x: event.clientX, y: event.clientY })
+    const linkViews = paperRef.current.findLinkViewsAtPoint(point, { buffer: 10 })
+    if (linkViews.length) {
+      if (linkViews.length !== 1) { setStatus('Inserción en línea cancelada: hay varios conductores en el punto de colocación'); return }
+      const linkView = linkViews[0]!
+      const link = linkView.model
+      const semanticWire = connectionsRef.current.find((wire) => wire.id === String(link.id))
+      const path = linkView.getConnection()
+      const commands = path.serialize().match(/[a-zA-Z]/g) ?? []
+      const vertices = link.get('vertices') as unknown[] | undefined
+      const nearest = path.closestPoint(point)
+      const distance = nearest ? Math.hypot(nearest.x - point.x, nearest.y - point.y) : Infinity
+      if (!semanticWire || !isSimpleLineCandidate(commands, vertices?.length ?? 0, distance, 12 / zoom)) {
+        setStatus('Inserción en línea rechazada: seleccione el centro de un conductor recto simple sin vértices')
+        return
+      }
+      const snapshot = definition.definitionSnapshot as { ports?: ComponentPort[] } | undefined
+      const ports = snapshot?.ports ?? []
+      const instanceId = newId('component')
+      const secondWireId = newId('wire')
+      const preview = planSeriesInsertion({ wire: semanticWire, allWires: connectionsRef.current, componentId: instanceId, ports, secondWireId, segmentIsSimple: true })
+      if (preview.status === 'rejected') { setStatus(`Inserción en línea rechazada: ${preview.explanation}`); return }
+      const portPairs: Array<[string, string]> = preview.status === 'ready' ? [preview.selectedPorts.map((port) => port.id) as [string, string]] : preview.candidates.map(([first, second]) => [first.id, second.id] as [string, string])
+      const start = path.start ?? path.pointAtLength(0)
+      const end = path.end ?? path.pointAtLength(path.length())
+      if (!start || !end) { setStatus('No se pudo leer la geometría del cable'); return }
+      if (Math.abs(start.x - end.x) > 1 && Math.abs(start.y - end.y) > 1) { setStatus('Inserción en línea rechazada: el segmento no es ortogonal'); return }
+      const angle = Math.abs(end.x - start.x) < Math.abs(end.y - start.y) ? 90 : 0
+      const nearestPoint = { x: nearest!.x, y: nearest!.y }
+      setPendingSeriesInsertion({ definition, instanceId, wireId: semanticWire.id, secondWireId, position: nearestPoint, angle, portPairs, selectedPortPair: portPairs.length === 1 ? portPairs[0]!.join('|') : '' })
+      setStatus(preview.status === 'ambiguous' ? 'Seleccione los terminales que se insertarán en serie' : 'Vista previa de inserción en serie lista')
+      return
+    }
     addDefinition(definition, point.x, point.y)
+  }
+
+  function confirmSeriesInsertion() {
+    const pending = pendingSeriesInsertion
+    const graph = graphRef.current
+    if (!pending || !graph) return
+    const semanticWire = connectionsRef.current.find((wire) => wire.id === pending.wireId)
+    const pair = pending.selectedPortPair.split('|')
+    if (!semanticWire || pair.length !== 2 || !pair[0] || !pair[1]) { setStatus('Seleccione un par de terminales compatibles'); return }
+    const ports = (pending.definition.definitionSnapshot as { ports?: ComponentPort[] } | undefined)?.ports ?? []
+    const plan = planSeriesInsertion({ wire: semanticWire, allWires: connectionsRef.current, componentId: pending.instanceId, ports, selectedPortIds: [pair[0], pair[1]], secondWireId: pending.secondWireId, segmentIsSimple: true })
+    if (plan.status !== 'ready') { setStatus(plan.status === 'ambiguous' ? 'La selección sigue siendo ambigua' : `Inserción cancelada: ${plan.explanation}`); return }
+    const baseId = pending.definition.catalogComponentId ?? pending.definition.id
+    const tag = `${baseId.toUpperCase().replaceAll(/[^A-Z0-9]/g, '')}-${graph.getElements().filter((cell) => Boolean(cell.get('componentData'))).length + 1}`
+    const size = { width: pending.definition.width ?? 90, height: pending.definition.height ?? 80 }
+    const cell = createComponentCell(pending.definition, pending.position.x - size.width / 2, pending.position.y - size.height / 2, tag, pending.instanceId)
+    if (pending.angle) cell.rotate(pending.angle, true)
+    suppressHistoryRef.current = true
+    try {
+      applySeriesInsertion(graph, pending.wireId, cell, plan)
+      connectionsRef.current = connectionsRef.current.filter((wire) => wire.id !== pending.wireId).concat(plan.wires)
+      sheetConnectionsRef.current[activeSheet] = connectionsRef.current
+      setConnections(connectionsRef.current)
+      suppressHistoryRef.current = false
+      recordHistoryRef.current()
+      setSelected([pending.instanceId])
+      setPendingSeriesInsertion(null)
+      setStatus(`${pending.definition.name} insertado en serie; se conservaron los extremos semánticos`)
+    } catch (error) {
+      suppressHistoryRef.current = false
+      setStatus(`No se pudo completar la inserción: ${error instanceof Error ? error.message : 'error del grafo'}`)
+    }
   }
 
   function updateSelectedProperty(key: string, value: string) {
@@ -1283,6 +1384,21 @@ export default function App() {
                 />
                 <span>Guías</span>
               </label>
+              <label className="ribbon-checkbox" title="Indicación visual solamente; no representa magnitudes calculadas">
+                <input type="checkbox" checked={wireAnimationEnabled} onChange={(event) => setWireAnimationEnabled(event.target.checked)} />
+                <span>Animación visual de cables</span>
+              </label>
+              {wireAnimationEnabled && <div className="wire-animation-options" aria-label="Opciones de animación visual">
+                <label>Color <input aria-label="Color de animación" type="color" value={wireAnimationColor} onChange={(event) => setWireAnimationColor(event.target.value)} /></label>
+                <label>Velocidad <input aria-label="Velocidad de animación" type="range" min="0.4" max="3" step="0.1" value={wireAnimationSpeed} onChange={(event) => setWireAnimationSpeed(Number(event.target.value))} /></label>
+                <select aria-label="Estado visual de conexión" value={wireVisualState} onChange={(event) => setWireVisualState(event.target.value as WireVisualState)}>
+                  <option value="active">Activa · visual</option><option value="indeterminate">Indeterminada</option><option value="inactive">Inactiva</option>
+                </select>
+                <select aria-label="Dirección de animación" value={wireAnimationDirection} onChange={(event) => setWireAnimationDirection(event.target.value as 'forward' | 'reverse')}>
+                  <option value="forward">Dirección A</option><option value="reverse">Dirección B</option>
+                </select>
+                <small>Indicación gráfica; no es cálculo de corriente, flujo ni señal.</small>
+              </div>}
             </div>
           </div>
           <div className="ribbon-group-title">Mostrar</div>
@@ -1325,6 +1441,23 @@ export default function App() {
 
       {activeRibbonTab === 'Interacción' && <InteractionRibbon state={selectedRuntimeState} events={interactionEvents} onAction={dispatchInteraction} onReset={resetInteraction} />}
       {(activeRibbonTab === 'Simulación' || activeRibbonTab === 'Troubleshooting') && <section className="ribbon-container interaction-ribbon" role="status"><div className="interaction-safety-note">{activeRibbonTab.toUpperCase()} · Pendiente de una fase posterior. No se ejecuta simulación física ni diagnóstico de fallas.</div></section>}
+      {pendingSeriesInsertion && <section className="series-insertion-preview" role="dialog" aria-label="Vista previa de inserción en serie">
+        <div><strong>Vista previa · Insertar en serie sobre {pendingSeriesInsertion.wireId}</strong><p>La conexión original se dividirá en dos conductores con terminales identificados.</p></div>
+        <svg viewBox={`0 0 ${pendingSeriesInsertion.definition.width ?? 90} ${pendingSeriesInsertion.definition.height ?? 80}`} role="img" aria-label={`Símbolo ${pendingSeriesInsertion.definition.name}`}>
+          <path d={pendingSeriesInsertion.definition.svgPath} fill="none" stroke="#173b48" strokeWidth="2.2" />
+        </svg>
+        <div className="series-insertion-ports">
+          {pendingSeriesInsertion.portPairs.length === 1 ? <span>Terminales: {pendingSeriesInsertion.portPairs[0]!.join(' ↔ ')}</span> : <label>Par de terminales
+            <select aria-label="Par de terminales para inserción" value={pendingSeriesInsertion.selectedPortPair} onChange={(event) => setPendingSeriesInsertion({ ...pendingSeriesInsertion, selectedPortPair: event.target.value })}>
+              <option value="">Seleccione un par</option>
+              {pendingSeriesInsertion.portPairs.map((pair) => <option key={pair.join('|')} value={pair.join('|')}>{pair.join(' ↔ ')}</option>)}
+            </select>
+          </label>}
+          <span>Posición: {Math.round(pendingSeriesInsertion.position.x)}, {Math.round(pendingSeriesInsertion.position.y)} · {pendingSeriesInsertion.angle}°</span>
+        </div>
+        <button onClick={confirmSeriesInsertion} disabled={!pendingSeriesInsertion.selectedPortPair}>Insertar</button>
+        <button onClick={() => setPendingSeriesInsertion(null)}>Cancelar</button>
+      </section>}
 
       {/* 4. MAIN WORKSPACE WITH 3-COLUMN SPLIT */}
       <div className="main-workspace">

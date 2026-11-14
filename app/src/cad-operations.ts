@@ -68,11 +68,14 @@ export function connectionFromLink(graph: dia.Graph, link: dia.Link): WireConnec
   if (!sourceIsJunction && !targetIsJunction && (!sourcePort || !targetPort || !isPortCompatible(sourcePort, targetPort))) return null
   const domain = sourcePort?.domain ?? targetPort?.domain ?? (sourceJunction?.domain as WireConnection['domain'] | undefined) ?? (targetJunction?.domain as WireConnection['domain'] | undefined)
   if (!domain) return null
+  const interfaceId = sourcePort?.interfaceId ?? targetPort?.interfaceId
+  if (!sourceIsJunction && !targetIsJunction && sourcePort?.interfaceId && targetPort?.interfaceId && sourcePort.interfaceId !== targetPort.interfaceId) return null
   return {
     id: String(link.id),
     source: { elementId: source.id, portId: sourcePortId! },
     target: { elementId: target.id, portId: targetPortId! },
     domain,
+    interfaceId,
     route: 'orthogonal',
   }
 }
