@@ -22,6 +22,10 @@ import type { ComponentCatalog } from './component-catalog/types'
 import { catalogRecordToSymbols } from './component-catalog/cad-adapter'
 import { connectionFromLink, createComponentCell } from './cad-operations'
 import { DEMO_PROJECT_CONFIG } from './defaultProject'
+import { InteractionRibbon } from './interaction/InteractionRibbon'
+import { applyInteractionAction, createRuntimeComponentState } from './interaction/engine'
+import { renderInteractionOverlay } from './interaction/visual'
+import type { InteractionAction, InteractionEvent, RuntimeComponentState } from './interaction/contracts'
 import './App.css'
 
 const GRID = 20
@@ -139,6 +143,8 @@ export default function App() {
   const translationRef = useRef({ x: 0, y: 0 })
   const fileInputRef = useRef<HTMLInputElement>(null)
   const clipboardRef = useRef<{ cells: dia.Cell.JSON[]; connections: WireConnection[] } | null>(null)
+  const designLockedRef = useRef(false)
+  const interactionModeRef = useRef(false)
 
   // Project state
   const [title, setTitle] = useState(DEMO_PROJECT_CONFIG.title)
@@ -150,6 +156,8 @@ export default function App() {
 
   // UI Panels and Navigation state
   const [activeRibbonTab, setActiveRibbonTab] = useState('Inicio')
+  const [runtimeStates, setRuntimeStates] = useState<Record<string, RuntimeComponentState>>({})
+  const [interactionEvents, setInteractionEvents] = useState<InteractionEvent[]>([])
   const [leftTab, setLeftTab] = useState<'Biblioteca' | 'Navegador' | 'Proyecto'>('Biblioteca')
   const [libraryViewMode, setLibraryViewMode] = useState<'ata' | 'category'>('ata')
   const [activeInspectorTab, setActiveInspectorTab] = useState<'Propiedades' | 'Información'>('Propiedades')
@@ -175,6 +183,11 @@ export default function App() {
   const [historyAvailability, setHistoryAvailability] = useState({ undo: false, redo: false })
   const [clipboardAvailable, setClipboardAvailable] = useState(false)
   const [renderGraph, setRenderGraph] = useState<dia.Graph | null>(null)
+
+  useEffect(() => {
+    interactionModeRef.current = activeRibbonTab === 'Interacción'
+    designLockedRef.current = ['Interacción', 'Simulación', 'Troubleshooting'].includes(activeRibbonTab)
+  }, [activeRibbonTab])
 
   // Load catalog updates
   useEffect(() => {
@@ -210,6 +223,7 @@ export default function App() {
         defaultConnector: { name: 'normal' },
         linkPinning: false,
         validateConnection: (sourceView, sourceMagnet, targetView, targetMagnet) => {
+          if (designLockedRef.current) return false
           if (!sourceMagnet || !targetMagnet || sourceView === targetView) return false
           const sourceId = sourceMagnet.getAttribute('port')
           const targetId = targetMagnet.getAttribute('port')
@@ -227,7 +241,7 @@ export default function App() {
           const targetPort = targetData?.ports?.find((port) => port.id === targetMagnet.getAttribute('port'))
           return Boolean(sourcePort && targetPort && isPortCompatible(sourcePort, targetPort))
         },
-        interactive: { linkMove: true, labelMove: false },
+        interactive: (_cellView, _eventName) => !designLockedRef.current,
       })
     } catch {
       // In virtual test environments (jsdom) where SVG DOM methods aren't fully implemented
@@ -301,6 +315,7 @@ export default function App() {
       })
 
       paper.on('element:pointerup', (view) => {
+        if (designLockedRef.current) return
         if (!snapRef.current) return
         const point = view.model.position()
         view.model.position(snap(point.x), snap(point.y))
@@ -310,6 +325,11 @@ export default function App() {
 
       paper.on('link:connect', (linkView) => {
         const link = linkView.model as dia.Link
+        if (designLockedRef.current) {
+          link.remove()
+          setStatus('Conexiones bloqueadas durante Interacción')
+          return
+        }
         const connection = connectionFromLink(graph, link)
         if (!connection) {
           link.remove()
@@ -391,6 +411,31 @@ export default function App() {
   }, [showGrid])
 
   useEffect(() => {
+    if (activeRibbonTab !== 'Interacción') return
+    setRuntimeStates((current) => {
+      let changed = false
+      const next = { ...current }
+      for (const cell of graphRef.current?.getElements() ?? []) {
+        const id = String(cell.id)
+        if (next[id]) continue
+        const componentData = cell.get('componentData') as { definitionId?: string; behaviorModelRef?: string | null } | undefined
+        const state = componentData?.definitionId ? createRuntimeComponentState(id, componentData.definitionId, componentData.behaviorModelRef) : null
+        if (state) { next[id] = state; changed = true }
+      }
+      return changed ? next : current
+    })
+  }, [activeRibbonTab, activeSheet, revision])
+
+  useEffect(() => {
+    const paper = paperRef.current
+    if (!paper || !renderGraph) return
+    for (const cell of renderGraph.getElements()) {
+      const view = paper.findViewByModel(cell)
+      if (view) renderInteractionOverlay(view as dia.ElementView, activeRibbonTab === 'Interacción' ? runtimeStates[String(cell.id)] : undefined)
+    }
+  }, [activeRibbonTab, renderGraph, revision, runtimeStates])
+
+  useEffect(() => {
     snapRef.current = snapEnabled
   }, [snapEnabled])
 
@@ -431,6 +476,7 @@ export default function App() {
   }, [activeSheet])
 
   const cells = renderGraph?.getCells() ?? []
+  const isDesignLocked = ['Interacción', 'Simulación', 'Troubleshooting'].includes(activeRibbonTab)
   const _networks = deriveNetworks(connections)
   void _networks
   void historyAvailability
@@ -446,11 +492,13 @@ export default function App() {
         definitionId?: string
         symbolLevel?: 1 | 2 | 3
         definitionVersion?: string
+        behaviorModelRef?: string | null
         ports?: PortDefinition[]
         category?: string
         ata?: string[]
       }
     | undefined
+  const selectedRuntimeState = selectedCell ? runtimeStates[String(selectedCell.id)] : undefined
 
   // Convertir las revisiones de la biblioteca maestra a stencils CAD.
   const catalogSymbols: SymbolDefinition[] = catalog.components.flatMap(catalogRecordToSymbols)
@@ -471,12 +519,13 @@ export default function App() {
   }))
   const filtered = filterSymbolDefinitions(allSymbols, {
     level: drawingLevel,
-    ata: ataFilter,
+    ata: libraryViewMode === 'ata' ? ataFilter : 'Todas',
     category,
     query,
   })
 
   function addDefinition(definition: SymbolDefinition, x?: number, y?: number) {
+    if (designLockedRef.current) { setStatus('La inserción está bloqueada durante Interacción'); return }
     const paper = paperRef.current
     const center = paper?.clientToLocalPoint({
       x:
@@ -497,6 +546,7 @@ export default function App() {
   }
 
   function addJunction() {
+    if (designLockedRef.current) { setStatus('La edición de topología está bloqueada durante Interacción'); return }
     const graphNow = graphRef.current
     if (!graphNow) return
     const position = { x: 450, y: 250 }
@@ -505,6 +555,7 @@ export default function App() {
   }
 
   const rotateSelected = useCallback(() => {
+    if (designLockedRef.current) { setStatus('La rotación está bloqueada durante Interacción'); return }
     for (const id of selected) {
       const cell = graphRef.current?.getCell(id)
       if (cell?.isElement()) cell.rotate(((Number(cell.get('angle')) || 0) + 90) % 360, true)
@@ -513,6 +564,7 @@ export default function App() {
   }, [selected])
 
   function reflectSelected(axis: 'x' | 'y') {
+    if (designLockedRef.current) { setStatus('La reflexión está bloqueada durante Interacción'); return }
     for (const id of selected) {
       const cell = graphRef.current?.getCell(id)
       if (!cell?.isElement() || !cell.get('componentData')) continue
@@ -560,6 +612,7 @@ export default function App() {
   }
 
   const removeSelected = useCallback(() => {
+    if (designLockedRef.current) { setStatus('La eliminación está bloqueada durante Interacción'); return }
     const graphNow = graphRef.current
     if (graphNow) {
       const wireIds = new Set(
@@ -579,6 +632,7 @@ export default function App() {
 
   const historyStep = useCallback(
     (direction: -1 | 1) => {
+      if (designLockedRef.current) { setStatus('El historial de diseño está bloqueado durante Interacción'); return }
       const snapshot = direction < 0 ? historyRef.current.undo() : historyRef.current.redo()
       if (!snapshot) return
       const state = JSON.parse(snapshot) as {
@@ -607,6 +661,7 @@ export default function App() {
   )
 
   function createNewProject() {
+    if (designLockedRef.current) { setStatus('Cambie a Diseño para editar el proyecto'); return }
     const blank = createBlankProject()
     const sheet = blank.sheets[0]
     if (!sheet || !graphRef.current) return
@@ -636,6 +691,7 @@ export default function App() {
   }
 
   function saveProject(saveAs = false) {
+    if (designLockedRef.current) { setStatus('Cambie a Diseño para guardar el esquema'); return }
     if (!graphRef.current) return
     const requestedName = saveAs ? window.prompt('Nombre del archivo del proyecto', title) : title
     if (requestedName === null) return
@@ -672,6 +728,7 @@ export default function App() {
   }
 
   function exportSvg() {
+    if (designLockedRef.current) { setStatus('Cambie a Diseño para exportar el esquema'); return }
     const svg = canvasRef.current?.querySelector('svg')
     if (!svg) { setStatus('No hay lienzo SVG disponible para exportar'); return }
     const copy = svg.cloneNode(true) as SVGSVGElement
@@ -689,11 +746,13 @@ export default function App() {
   }
 
   function exportPdf() {
+    if (designLockedRef.current) { setStatus('Cambie a Diseño para imprimir el esquema'); return }
     setStatus('Se abrirá la impresión del navegador; seleccione Guardar como PDF.')
     window.print()
   }
 
   async function openProject(file?: File) {
+    if (designLockedRef.current) { setStatus('Cambie a Diseño para abrir un proyecto'); return }
     if (!file) return
     try {
       const project = parseProjectJson(await file.text())
@@ -758,6 +817,7 @@ export default function App() {
   }
 
   function addSheet() {
+    if (designLockedRef.current) { setStatus('La edición de hojas está bloqueada durante Interacción'); return }
     const usedNumbers = sheets.map((sheet) => Number(/Hoja\s+(\d+)/.exec(sheet.name)?.[1] ?? 0))
     const nextIdx = Math.max(0, ...usedNumbers) + 1
     const newSheet = {
@@ -803,6 +863,7 @@ export default function App() {
   }
 
   function removeSheet(sheetId: string) {
+    if (designLockedRef.current) { setStatus('La edición de hojas está bloqueada durante Interacción'); return }
     if (sheets.length <= 1) { setStatus('El proyecto debe conservar al menos una hoja'); return }
     const remaining = sheets.filter((sheet) => sheet.id !== sheetId)
     const next = remaining[0]
@@ -831,6 +892,7 @@ export default function App() {
 
   function onDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault()
+    if (designLockedRef.current) { setStatus('La inserción está bloqueada durante Interacción'); return }
     const id = event.dataTransfer.getData('application/aerocircuit-symbol')
     const definition = allSymbols.find((item) => item.id === id)
     if (!definition || !paperRef.current) return
@@ -839,6 +901,7 @@ export default function App() {
   }
 
   function updateSelectedProperty(key: string, value: string) {
+    if (designLockedRef.current) return
     if (!selectedCell || !selectedData) return
     const data = selectedCell.get('componentData') as Record<string, unknown>
     const properties = { ...(data.properties as Record<string, unknown> | undefined), [key]: value || null }
@@ -847,10 +910,27 @@ export default function App() {
   }
 
   function updateSelectedTag(value: string) {
+    if (designLockedRef.current) return
     if (!selectedCell || !selectedData) return
     const data = selectedCell.get('componentData') as Record<string, unknown>
     selectedCell.set('componentData', { ...data, tag: value })
     selectedCell.attr('label/text', value)
+  }
+
+  function dispatchInteraction(command: InteractionAction['command']) {
+    if (!interactionModeRef.current || !selectedCell || !selectedData?.definitionId) return
+    const instanceId = String(selectedCell.id)
+    const current = runtimeStates[instanceId] ?? createRuntimeComponentState(instanceId, selectedData.definitionId, selectedData.behaviorModelRef)
+    if (!current) { setStatus('Este componente no tiene una interacción demostrativa configurada'); return }
+    const action: InteractionAction = { id: crypto.randomUUID(), targetInstanceId: instanceId, command, requestedAt: new Date().toISOString() }
+    const result = applyInteractionAction(current, action)
+    setRuntimeStates((states) => ({ ...states, [instanceId]: result.state }))
+    setInteractionEvents((events) => [...events.slice(-99), result.event])
+    setStatus(result.event.diagnostic ?? `Comando ${command}: ${result.event.resultingState} (demostración discreta)`)
+  }
+
+  function resetInteraction() {
+    dispatchInteraction('reset')
   }
 
   function copySelected() {
@@ -997,9 +1077,9 @@ export default function App() {
         </div>
       </header>
 
-      {/* 2. RIBBON MENU TABS (Archivo, Inicio, Insertar, Biblioteca, Herramientas, Simulación, Ver, Ayuda) */}
+      {/* 2. RIBBON MENU TABS */}
       <nav className="ribbon-tabs-bar" aria-label="Pestañas principales">
-        {['Archivo', 'Inicio', 'Insertar', 'Biblioteca', 'Herramientas', 'Simulación', 'Ver', 'Ayuda'].map(
+        {['Archivo', 'Inicio', 'Insertar', 'Biblioteca', 'Diseño', 'Herramientas', 'Interacción', 'Simulación', 'Troubleshooting', 'Ver', 'Ayuda'].map(
           (tabName) => (
             <button
               key={tabName}
@@ -1014,6 +1094,7 @@ export default function App() {
         <button
           className="ribbon-tab-special"
           onClick={() => setScreen('components')}
+          disabled={isDesignLocked}
           title="Abrir editor y catálogo de componentes"
         >
           ⚙ Estudio de Componentes
@@ -1021,7 +1102,7 @@ export default function App() {
       </nav>
 
       {/* 3. RIBBON TOOLBAR & TOOL GROUPS (Visio-Style) */}
-      <section className="ribbon-container">
+      <section className="ribbon-container" style={{ display: activeRibbonTab === 'Interacción' || activeRibbonTab === 'Simulación' || activeRibbonTab === 'Troubleshooting' ? 'none' : undefined }}>
         {/* Archivo / Portapapeles */}
         <div className="ribbon-group">
           <div className="ribbon-group-content">
@@ -1242,6 +1323,9 @@ export default function App() {
         </div>
       </section>
 
+      {activeRibbonTab === 'Interacción' && <InteractionRibbon state={selectedRuntimeState} events={interactionEvents} onAction={dispatchInteraction} onReset={resetInteraction} />}
+      {(activeRibbonTab === 'Simulación' || activeRibbonTab === 'Troubleshooting') && <section className="ribbon-container interaction-ribbon" role="status"><div className="interaction-safety-note">{activeRibbonTab.toUpperCase()} · Pendiente de una fase posterior. No se ejecuta simulación física ni diagnóstico de fallas.</div></section>}
+
       {/* 4. MAIN WORKSPACE WITH 3-COLUMN SPLIT */}
       <div className="main-workspace">
         {/* PANEL IZQUIERDO: Biblioteca, Navegador, Proyecto */}
@@ -1362,7 +1446,7 @@ export default function App() {
               {/* Galería de símbolos SVG con miniaturas y nombres */}
               <div className="symbol-gallery-panel">
                 <div className="symbol-gallery-header">
-                  <span>Símbolos — ATA {ataFilter} / Nivel {drawingLevel}</span>
+                  <span>{libraryViewMode === 'ata' ? `Símbolos — ATA ${ataFilter} / Nivel ${drawingLevel}` : `Símbolos — Categoría ${category} / Nivel ${drawingLevel}`}</span>
                   <span style={{ fontSize: '10px' }}>({filtered.length})</span>
                 </div>
                 <div className="symbol-grid">
@@ -1370,11 +1454,12 @@ export default function App() {
                     <div
                       key={stencil.id}
                       className="symbol-grid-card"
-                      draggable
+                      draggable={!isDesignLocked}
                       onDragStart={(e) =>
                         e.dataTransfer.setData('application/aerocircuit-symbol', stencil.id)
                       }
                       onClick={() => addDefinition(stencil)}
+                      aria-disabled={isDesignLocked}
                       title={`Insertar ${stencil.name} (ATA ${stencil.ata?.join(', ') || ataFilter} N${stencil.level})`}
                     >
                       <svg viewBox={`0 0 ${stencil.width ?? 90} ${stencil.height ?? 80}`}>
@@ -1452,9 +1537,10 @@ export default function App() {
                 {sheets.length > 1 && (
                   <span
                     className="close-tab"
+                    aria-disabled={isDesignLocked}
                     onClick={(e) => {
                       e.stopPropagation()
-                      removeSheet(sheet.id)
+                      if (!isDesignLocked) removeSheet(sheet.id)
                     }}
                   >
                     ×
@@ -1462,7 +1548,7 @@ export default function App() {
                 )}
               </div>
             ))}
-            <button className="add-sheet-tab-btn" onClick={addSheet} title="Nueva Hoja Técnica">
+            <button className="add-sheet-tab-btn" onClick={addSheet} title="Nueva Hoja Técnica" disabled={isDesignLocked}>
               ＋
             </button>
           </div>
@@ -1569,7 +1655,7 @@ export default function App() {
             ) : activeInspectorTab === 'Propiedades' ? (
               <>
                 <section className="inspector-accordion"><div className="accordion-header">Componente</div><div className="accordion-body">
-                  <label className="prop-row"><span className="prop-label">Etiqueta</span><input aria-label="Etiqueta de instancia" value={selectedData.tag ?? ''} onChange={(event) => updateSelectedTag(event.target.value)} /></label>
+                  <label className="prop-row"><span className="prop-label">Etiqueta</span><input disabled={isDesignLocked} aria-label="Etiqueta de instancia" value={selectedData.tag ?? ''} onChange={(event) => updateSelectedTag(event.target.value)} /></label>
                   <div className="prop-row"><span className="prop-label">Nombre</span><span className="prop-value">{selectedData.name ?? 'Sin nombre'}</span></div>
                   <div className="prop-row"><span className="prop-label">Definición</span><span className="prop-value">{selectedData.definitionId ?? 'Sin ID'}</span></div>
                   <div className="prop-row"><span className="prop-label">Dominio</span><span className="prop-value">{selectedData.domain ?? 'unknown'}</span></div>
@@ -1578,7 +1664,7 @@ export default function App() {
                   <div className="prop-row"><span className="prop-label">Estado</span><span className="prop-status-tag">{selectedData.validationStatus ?? 'unvalidated'}</span></div>
                 </div></section>
                 <section className="inspector-accordion"><div className="accordion-header">Terminales ({selectedData.ports?.length ?? 0})</div><div className="accordion-body">{selectedData.ports?.map((port) => <div className="prop-row" key={port.id}><span className="prop-label">{port.label || port.id}</span><span className="prop-value">{port.domain} · {port.interfaceId ?? 'interfaz sin definir'}</span></div>)}</div></section>
-                <section className="inspector-accordion"><div className="accordion-header">Propiedades de instancia</div><div className="accordion-body">{Object.entries(selectedData.properties ?? {}).length ? Object.entries(selectedData.properties ?? {}).map(([key, value]) => <label className="prop-row" key={key}><span className="prop-label">{key}</span><input aria-label={`Propiedad ${key}`} value={value == null ? '' : String(value)} placeholder="Sin dato" onChange={(event) => updateSelectedProperty(key, event.target.value)} /></label>) : <span className="prop-value">Sin propiedades con valor definido.</span>}</div></section>
+                <section className="inspector-accordion"><div className="accordion-header">Propiedades de instancia</div><div className="accordion-body">{Object.entries(selectedData.properties ?? {}).length ? Object.entries(selectedData.properties ?? {}).map(([key, value]) => <label className="prop-row" key={key}><span className="prop-label">{key}</span><input disabled={isDesignLocked} aria-label={`Propiedad ${key}`} value={value == null ? '' : String(value)} placeholder="Sin dato" onChange={(event) => updateSelectedProperty(key, event.target.value)} /></label>) : <span className="prop-value">Sin propiedades con valor definido.</span>}</div></section>
               </>
             ) : (
               <section className="inspector-accordion"><div className="accordion-header">Procedencia y revisión</div><div className="accordion-body"><span>{selectedData.definitionVersion ? `Revisión ${selectedData.definitionVersion}` : 'Revisión no especificada'}</span><p>Los valores técnicos sin referencia permanecen desconocidos. La interfaz no valida aeronavegabilidad ni comportamiento físico.</p></div></section>

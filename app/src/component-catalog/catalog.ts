@@ -38,8 +38,14 @@ function revision(id: string, name: string, family: string, domain: ComponentDom
   const item: ComponentRevision = { revisionId: `${id}@0.1.0`, revision: 1, version: '0.1.0', createdAt: '2026-11-14T00:00:00.000Z', lifecycle: 'draft', code: id.toUpperCase().replaceAll('.', '-'), name, family, domains, ata, manufacturer: null, manufacturerReference: null, symbol: symbol(path), symbolVariants: [], ports, parameters: [], behavior: { modelId: null, version: null, kind: 'unknown', states: [], commands: [], observations: [], validation: 'unknown' }, failures: [], applicability: [], validation: { graphics: 'draft', connectivity: 'draft', physics: 'unknown', references: [] } }
   return { id, currentRevisionId: item.revisionId, revisions: [item] }
 }
+function withDemonstrationBehavior(record: ComponentRecord, modelId: string, states: string[], commands: string[]): ComponentRecord {
+  const current = record.revisions[0]
+  if (current) current.behavior = { modelId, version: '1.0.0', kind: 'logical', states, commands, observations: ['operational_state'], validation: 'not_validated' }
+  return record
+}
 const line = 'M 14 40 H 25 L 31 30 L 39 50 L 47 30 L 55 50 L 61 40 H 76'
 const switchPath = 'M 14 40 H 32 M 55 40 H 76 M 32 40 L 54 25'
+const momentaryButtonPath = 'M 14 40 H 32 M 58 40 H 76 M 32 40 H 42 M 48 40 H 58 M 45 40 V 18 M 38 18 H 52'
 const coil = 'M 14 40 H 25 C 25 15 40 15 40 40 C 40 65 55 65 55 40 H 76'
 
 export const DEFAULT_CATALOG: ComponentCatalog = {
@@ -47,7 +53,8 @@ export const DEFAULT_CATALOG: ComponentCatalog = {
     revision('generic.dc-source', 'Fuente DC genérica', 'Fuente', 'electrical_power', 'M 14 40 H 28 M 62 40 H 76 M 28 40 A 17 17 0 1 1 27.99 40 M 39 34 H 51 M 45 28 V 40 M 39 49 H 51', [port('positive', '+', 0, 40, 'electrical_conductor_dc'), port('negative', '−', 90, 40, 'electrical_conductor_dc')], ['24']),
     revision('generic.lamp', 'Lámpara genérica', 'Indicador', 'electrical_power', 'M 14 40 H 28 M 62 40 H 76 M 45 20 A 20 20 0 1 1 44.99 20 M 31 26 L 59 54 M 59 26 L 31 54', [port('terminal-a', 'A', 0, 40, 'electrical_conductor_dc'), port('terminal-b', 'B', 90, 40, 'electrical_conductor_dc')], ['33']),
     revision('resistor', 'Resistencia genérica', 'Pasivo', 'electrical_power', line, [port('terminal-1', '1', 0, 40, 'electrical_conductor_dc'), port('terminal-2', '2', 90, 40, 'electrical_conductor_dc')], ['24']),
-    revision('spst-switch', 'Interruptor SPST genérico', 'Interruptor', 'electrical_power', switchPath, [port('common', 'COM', 0, 40, 'electrical_conductor_dc'), port('normally-open', 'NO', 90, 40, 'electrical_conductor_dc')], ['24']),
+    withDemonstrationBehavior(revision('spst-switch', 'Interruptor SPST genérico', 'Interruptor', 'electrical_power', switchPath, [port('common', 'COM', 0, 40, 'electrical_conductor_dc'), port('normally-open', 'NO', 90, 40, 'electrical_conductor_dc')], ['24']), 'demo.interaction.spst.v1', ['open', 'closed'], ['toggle']),
+    withDemonstrationBehavior(revision('generic.momentary-button', 'Pulsador momentáneo genérico (DEMO)', 'Pulsador', 'electrical_power', momentaryButtonPath, [port('terminal-a', 'A', 0, 40, 'electrical_conductor_dc'), port('terminal-b', 'B', 90, 40, 'electrical_conductor_dc')], []), 'demo.interaction.momentary-button.v1', ['released', 'pressed'], ['press', 'release']),
     revision('relay-coil', 'Bobina de relé genérica', 'Relé', 'electrical_power', coil, [port('coil-a', 'A1', 0, 40, 'electrical_conductor_dc'), port('coil-b', 'A2', 90, 40, 'electrical_conductor_dc')], ['24', '26', '32', '49']),
     revision('relay-contact-no', 'Contacto NA genérico', 'Relé', 'electrical_power', switchPath, [port('common', 'COM', 0, 40, 'electrical_conductor_dc'), port('normally-open', 'NO', 90, 40, 'electrical_conductor_dc')], ['24', '26', '32', '49']),
     revision('generic.diode', 'Diodo genérico', 'Semiconductor', 'electronic', 'M 14 40 H 34 M 56 40 H 76 M 34 25 L 56 40 L 34 55 Z M 56 24 V 56', [port('anode', 'A', 0, 40, 'electrical_semiconductor'), port('cathode', 'K', 90, 40, 'electrical_semiconductor')], ['24']),

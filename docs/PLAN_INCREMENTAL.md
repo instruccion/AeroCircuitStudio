@@ -8,6 +8,24 @@
 4. Añadir características y referencias técnicas verificadas posteriormente.
 5. No implementar simulación física en esta etapa.
 
+## Interacción V1 (2026-11-14)
+
+**Estado:** implementado localmente; validación automatizada completa. La automatización del navegador puede no estar disponible para comprobación visual interactiva.
+
+- Pestaña Interacción entre Herramientas y Simulación; navegación separada para Diseño, Interacción, Simulación y Troubleshooting. Los dos últimos permanecen pendientes con aviso visible.
+- Contratos y reducer independientes de JointJS/catalog: `app/src/interaction/contracts.ts` y `engine.ts`.
+- SPST genérico de demostración: estado inicial abierto, conmutación abierto/cerrado.
+- Pulsador genérico marcado DEMO: liberar/presionar y comando de liberación explícito.
+- Runtime y eventos efímeros por ID de instancia; los eventos rechazados también quedan registrados. No se agregan estados al esquema JSON ni a revisiones maestras.
+- Annotation SVG temporal “DEMO” sin mutar la geometría ni el grafo JointJS.
+- Modo Interaction bloquea movimientos/enlaces, inserción, transformación, edición de propiedades, operaciones de hojas, historial y apertura/guardado desde las herramientas de diseño. La selección y cambio de hoja permanecen habilitados.
+- Parámetros, variables calculadas e inyección de fallas aparecen deshabilitados y pendientes. No se calculan magnitudes físicas.
+- El pulsador se añade al catálogo por defecto. Catálogos existentes en `localStorage` no reciben migraciones silenciosas; se requiere actualización/importación consciente para ver la nueva definición en esos catálogos.
+
+La evidencia automatizada incluye transiciones válidas, rechazo de comandos, registro/reset, ausencia de variables físicas, preservación de catálogo/grafo/conexiones, overlay sin mutación del grafo, selección de SPST y ciclo del pulsador desde la UI DOM. La interacción JointJS con ratón requiere validación manual de usuario; una prueba DOM no simula el drag ni el gesto de conexión.
+
+**Gates finales Fase Interacción:** en la rama `feature/interaccion`, `npm test` — 45 pruebas en 7 archivos pasan; `npm run build` — TypeScript y Vite pasan, chunk principal 877.63 kB con aviso del límite de 500 kB; `npm run lint` — exit code 0 sin avisos. `git diff --check` — exit code 0 (Git solo avisa que algunos archivos LF se normalizarán a CRLF en futuros cambios). La automatización Computer Use del navegador terminó antes de navegar porque no pudo determinar la URL actual con confianza suficiente; no hay captura ni validación manual visual registrada.
+
 ## Auditoría funcional (2026-11-14)
 
 Las categorías indican el comportamiento implementado y las pruebas disponibles. Sin una sesión interactiva de navegador, acciones DOM no demuestran interacción real del lienzo.

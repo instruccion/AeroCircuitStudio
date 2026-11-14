@@ -7,9 +7,9 @@ beforeEach(() => localStorage.clear())
 afterEach(() => { cleanup(); localStorage.clear() })
 
 describe('Estudio de Componentes', () => {
-  it('presenta las nueve plantillas y permite crear una definición en borrador', () => {
+  it('presenta el catálogo genérico y permite crear una definición en borrador', () => {
     render(<ComponentStudio onBack={() => undefined}/>)
-    expect(screen.getByText('11 componentes')).toBeTruthy()
+    expect(screen.getByText('12 componentes')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Crear componente/ }))
     expect(screen.getByDisplayValue('Componente nuevo')).toBeTruthy()
     expect(screen.getByDisplayValue(/^CUSTOM-/)).toBeTruthy()

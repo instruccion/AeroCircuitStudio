@@ -13,8 +13,8 @@ beforeEach(() => localStorage.clear())
 afterEach(() => localStorage.clear())
 
 describe('Catálogo de componentes', () => {
-  it('incluye nueve plantillas genéricas con valores técnicos sin definir', () => {
-    expect(DEFAULT_CATALOG.components).toHaveLength(11)
+  it('incluye componentes genéricos de prueba con valores técnicos sin definir', () => {
+    expect(DEFAULT_CATALOG.components).toHaveLength(12)
     expect(DEFAULT_CATALOG.components.map((item) => currentRevision(item).name)).toContain('Válvula hidráulica genérica')
     expect(DEFAULT_CATALOG.components.every((item) => currentRevision(item).lifecycle === 'draft')).toBe(true)
     expect(DEFAULT_CATALOG.components.every((item) => currentRevision(item).parameters.length === 0)).toBe(true)

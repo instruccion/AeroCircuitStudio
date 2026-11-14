@@ -1089,3 +1089,47 @@ button, input, select {
   .main-workspace { display: block !important; }
   @page { margin: 8mm; }
 }
+
+.interaction-ribbon {
+  min-height: 116px;
+  align-items: stretch;
+  gap: 12px;
+  background: #f8fafc;
+}
+
+.interaction-safety-note {
+  flex-basis: 100%;
+  padding: 6px 10px;
+  color: #7c4a03;
+  background: #fff7e6;
+  border: 1px solid #f1d39b;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.interaction-controls .ribbon-group-content {
+  align-items: center;
+  gap: 8px;
+}
+
+.interaction-state-card,
+.interaction-event-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 180px;
+  padding: 6px 9px;
+  color: #334155;
+  font-size: 11px;
+  background: #fff;
+  border: 1px solid #dbe3ea;
+  border-radius: 3px;
+}
+
+.interaction-state-card strong { color: #173b48; }
+.interaction-empty { max-width: 300px; padding: 8px; color: #64748b; font-size: 11px; }
+.interaction-event-summary { max-width: 420px; min-width: 220px; }
+.interaction-event-summary ol { max-height: 58px; margin: 2px 0 0; padding-left: 18px; overflow: auto; }
+.interaction-event-summary li { margin-bottom: 2px; }
+.interaction-ribbon button:disabled { cursor: not-allowed; opacity: .5; }
