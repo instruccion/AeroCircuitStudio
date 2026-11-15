@@ -949,11 +949,11 @@ export default function App() {
         setStatus('Inserción en línea rechazada: seleccione el centro de un conductor recto simple sin vértices')
         return
       }
-      const snapshot = definition.definitionSnapshot as { ports?: ComponentPort[] } | undefined
+      const snapshot = definition.definitionSnapshot as { ports?: ComponentPort[]; defaultInlinePorts?: { firstPortId: string; secondPortId: string } } | undefined
       const ports = snapshot?.ports ?? []
       const instanceId = newId('component')
       const secondWireId = newId('wire')
-      const preview = planSeriesInsertion({ wire: semanticWire, allWires: connectionsRef.current, componentId: instanceId, ports, secondWireId, segmentIsSimple: true })
+      const preview = planSeriesInsertion({ wire: semanticWire, allWires: connectionsRef.current, componentId: instanceId, ports, selectedPortIds: snapshot?.defaultInlinePorts ? [snapshot.defaultInlinePorts.firstPortId, snapshot.defaultInlinePorts.secondPortId] : undefined, secondWireId, segmentIsSimple: true })
       if (preview.status === 'rejected') { setStatus(`Inserción en línea rechazada: ${preview.explanation}`); return }
       const portPairs: Array<[string, string]> = preview.status === 'ready' ? [preview.selectedPorts.map((port) => port.id) as [string, string]] : preview.candidates.map(([first, second]) => [first.id, second.id] as [string, string])
       const start = path.start ?? path.pointAtLength(0)

@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import ComponentStudio from './ComponentStudio'
-import { currentRevision, localComponentRepository } from './component-catalog/catalog'
+import { CATALOG_STORAGE_KEY, currentRevision, localComponentRepository } from './component-catalog/catalog'
+import { COMPONENT_LAB_STORAGE_KEY } from './component-lab/lab'
 
 beforeEach(() => localStorage.clear())
 afterEach(() => { cleanup(); localStorage.clear() })
@@ -15,9 +16,9 @@ describe('Estudio de Componentes', () => {
     expect(screen.getByDisplayValue(/^CUSTOM-/)).toBeTruthy()
   })
 
-  it('expone las siete secciones técnicas de la ficha', () => {
+  it('expone las secciones técnicas y el diseñador como pestaña principal', () => {
     render(<ComponentStudio onBack={() => undefined}/>)
-    for (const tab of ['Identificación', 'Símbolo', 'Terminales', 'Características', 'Comportamiento', 'Fallas', 'Validación']) {
+    for (const tab of ['Identificación', 'Símbolo', 'Terminales', 'Características', 'Estados y posiciones', 'Comportamiento', 'Fallas', 'Validación']) {
       expect(screen.getByRole('button', { name: tab })).toBeTruthy()
     }
   })
@@ -27,7 +28,9 @@ describe('Estudio de Componentes', () => {
     fireEvent.click(screen.getByRole('button', { name: /Crear componente/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Terminales' }))
     fireEvent.click(screen.getByRole('button', { name: '＋ Terminal' }))
-    fireEvent.click(document.querySelector('.cs-symbol-canvas')!, { clientX: 25, clientY: 25 })
+    const canvas = document.querySelector('.cs-vector-canvas')!
+    fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 25, clientY: 25 })
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 25, clientY: 25 })
     expect(screen.getByDisplayValue('P1')).toBeTruthy()
   })
 
@@ -51,5 +54,99 @@ describe('Estudio de Componentes', () => {
     const saved = localComponentRepository.load().components.find((item) => item.id.startsWith('custom-'))
     expect(saved).toBeDefined()
     expect(currentRevision(saved!).symbolVariants?.map((item) => item.level)).toContain(1)
+  })
+
+  it('registra un ensayo en almacenamiento aislado sin modificar el catálogo maestro', () => {
+    render(<ComponentStudio onBack={() => undefined}/>)
+    const catalogBefore = localStorage.getItem(CATALOG_STORAGE_KEY)
+    fireEvent.click(screen.getByRole('button', { name: 'Probar en laboratorio' }))
+    fireEvent.click(screen.getByRole('button', { name: /Crear ensayo desde/ }))
+    expect(screen.getByText(/Snapshot independiente del catálogo/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '＋ Instancia de ensayo' }))
+    const ports = document.querySelectorAll('[data-lab-port]')
+    expect(ports.length).toBeGreaterThanOrEqual(4)
+    fireEvent.click(ports[0]!)
+    fireEvent.click(ports[2]!)
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar ensayo' }))
+    expect(localStorage.getItem(COMPONENT_LAB_STORAGE_KEY)).toContain('lab-wire-')
+    expect(localStorage.getItem(CATALOG_STORAGE_KEY)).toBe(catalogBefore)
+  })
+
+  it('configura posiciones discretas/intermedias, geometría independiente y transiciones en ambos sentidos', () => {
+    render(<ComponentStudio onBack={() => undefined}/> )
+    const semanticPortIds = currentRevision(localComponentRepository.load().components.find((item) => item.id === 'generic.dc-source')!).ports.map((port) => port.id)
+    fireEvent.click(screen.getByRole('button', { name: 'Estados y posiciones' }))
+    fireEvent.change(screen.getByLabelText('Naturaleza funcional'), { target: { value: 'active' } })
+    fireEvent.change(screen.getByLabelText('Nombre de nueva posición'), { target: { value: 'Reposo' } })
+    fireEvent.click(screen.getByRole('button', { name: '＋ Añadir posición' }))
+    const firstId = (screen.getByLabelText('Estado visual de edición') as HTMLSelectElement).value
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar geometría desde…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar copia' }))
+    fireEvent.change(screen.getByLabelText('Nombre de nueva posición'), { target: { value: 'Modulando' } })
+    fireEvent.change(screen.getByLabelText('Clase de nueva posición'), { target: { value: 'intermediate' } })
+    fireEvent.click(screen.getByRole('button', { name: '＋ Añadir posición' }))
+    const secondId = (screen.getByLabelText('Estado visual de edición') as HTMLSelectElement).value
+    fireEvent.change(screen.getByLabelText('Nombre de nueva posición'), { target: { value: 'Accionado' } })
+    fireEvent.click(screen.getByRole('button', { name: '＋ Añadir posición' }))
+    const thirdId = (screen.getByLabelText('Estado visual de edición') as HTMLSelectElement).value
+    fireEvent.change(screen.getByLabelText('Nombre de copia de representación'), { target: { value: 'Accionado copia' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicar estado desde esta geometría' }))
+    const duplicateId = (screen.getByLabelText('Estado visual de edición') as HTMLSelectElement).value
+    fireEvent.change(screen.getByLabelText('Desde posición'), { target: { value: firstId } })
+    fireEvent.change(screen.getByLabelText('Hasta posición'), { target: { value: secondId } })
+    fireEvent.click(screen.getByRole('button', { name: '＋ Añadir transición' }))
+    fireEvent.change(screen.getByLabelText('Desde posición'), { target: { value: secondId } })
+    fireEvent.change(screen.getByLabelText('Hasta posición'), { target: { value: firstId } })
+    fireEvent.click(screen.getByRole('button', { name: '＋ Añadir transición' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    expect(screen.getByText('Catálogo guardado en este navegador')).toBeTruthy()
+    const saved = localComponentRepository.load().components.find((item) => item.id === 'generic.dc-source')!
+    const model = currentRevision(saved).behavior.operationalModel!
+    expect(model.functionalNature).toBe('active')
+    expect(model.positions.map((position) => position.id)).toEqual([firstId, secondId, thirdId, duplicateId])
+    expect(model.positions.find((position) => position.id === secondId)?.kind).toBe('intermediate')
+    expect(model.positions.filter((position) => position.initial)).toHaveLength(1)
+    expect(model.transitions.map((transition) => [transition.fromPositionId, transition.toPositionId])).toEqual([[firstId, secondId], [secondId, firstId]])
+    expect(saved.revisions[0]?.stateVariants?.map((variant) => variant.stateId)).toEqual([firstId, duplicateId])
+    expect(currentRevision(saved).ports.map((port) => port.id)).toEqual(semanticPortIds)
+  })
+
+  it('hace visible el flujo de estados, comandos y eliminación confirmada', () => {
+    render(<ComponentStudio onBack={() => undefined}/> )
+    fireEvent.click(screen.getByRole('button', { name: 'Estados y posiciones' }))
+    fireEvent.change(screen.getByLabelText('Nombre de nueva posición'), { target: { value: 'Abierto' } })
+    fireEvent.click(screen.getByRole('button', { name: '＋ Añadir posición' }))
+    const openId = (screen.getByLabelText('Estado visual de edición') as HTMLSelectElement).value
+    fireEvent.change(screen.getByLabelText('Nombre de copia de representación'), { target: { value: 'Cerrado' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicar estado desde esta geometría' }))
+    const closedId = (screen.getByLabelText('Estado visual de edición') as HTMLSelectElement).value
+    fireEvent.change(screen.getByLabelText('Desde posición'), { target: { value: openId } })
+    fireEvent.change(screen.getByLabelText('Hasta posición'), { target: { value: closedId } })
+    fireEvent.change(screen.getByLabelText('Comando de transición'), { target: { value: 'orden de prueba' } })
+    fireEvent.click(screen.getByRole('button', { name: '＋ Añadir transición' }))
+    expect(screen.getByText(/comando: orden de prueba/)).toBeTruthy()
+    const deleteButton = screen.getAllByRole('button', { name: 'Eliminar posición…' })[0]!
+    fireEvent.click(deleteButton)
+    expect(screen.getByRole('button', { name: 'Confirmar eliminación' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.getByLabelText('Etiqueta Abierto')).toBeTruthy()
+  })
+
+  it('requiere responsable y evidencia, luego completa aprobación interna', () => {
+    render(<ComponentStudio onBack={() => undefined}/> )
+    fireEvent.click(screen.getByRole('button', { name: 'Validación' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Iniciar ensayo' }))
+    expect(screen.getByText('Indique el responsable de esta etapa.')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Responsable de revisión'), { target: { value: 'Revisor de prueba' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Iniciar ensayo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar revisión' }))
+    expect(screen.getByText('Agregue al menos una evidencia de revisión.')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Evidencia de revisión'), { target: { value: 'Evidencia de prueba local' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar revisión' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Aprobar para biblioteca' }))
+    expect(screen.getByText('Aprobación interna para biblioteca registrada con evidencia.')).toBeTruthy()
+    expect(screen.getByText('Estado: approved_for_library')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    expect(localComponentRepository.load().components.find((item) => item.id === 'generic.dc-source')?.revisions[0]?.reviewWorkflow?.externalApproval).toBe('none')
   })
 })

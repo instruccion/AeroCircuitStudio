@@ -64,6 +64,28 @@ Las categorías indican el comportamiento implementado y las pruebas disponibles
 
 ## Incrementos siguientes
 
+### Estudio de símbolos — preparación aislada (2026-11-14)
+
+**Entregado parcialmente:** snapshot y almacenamiento separado para ensayos, conexión de terminales por ID, movimiento de instancia, validación básica al reabrir, transición interna borrador → en ensayo → revisado → aprobado para biblioteca con responsable/evidencia, controles editoriales y pruebas de aislamiento. Se extendió el editor existente con arrastre de terminal, parámetros/variables opcionales, terminales predeterminados, variantes SVG por estado e importación SVG restringida a geometría `path`.
+
+**Automated gate:** `npm test` — 60 pruebas en 12 archivos pasan; `npm run build` pasa con advertencia de chunk >500 kB; `npm run lint` pasa sin hallazgos. No se hizo validación interactiva en navegador.
+
+**Pendiente:** editor vectorial completo con selección/arrastre de formas, rotación/reflexión operativas, laboratorio con routing ortogonal y rotación visual, red de ensayo con componentes diferentes, controles configurables desde la ficha, estados/outputs específicos por nuevo componente, historial/undo-redo del laboratorio, procedencia adjunta y publicación inmutable/auditada. La etiqueta de aprobación es interna y local; no constituye validación técnica ni aeronáutica.
+
+**Siguiente paso recomendado:** validar el flujo en navegador en Windows, cerrar interacción vectorial de primitivas y terminar las invariantes del documento de ensayo antes de iniciar el primer símbolo Nivel 3 tomado de referencia documental.
+
+### Corrección prioritaria del diseñador gráfico (2026-11-14)
+
+**Causa demostrada en `ComponentStudio.tsx`:** las herramientas anteriores añadían formas fijas mediante `onClick`; no había gesto pointer de arrastre para dibujar, mover primitivas o redimensionarlas. La selección solo cambiaba el color y el movimiento dependía de flechas. La ruta SVG base y sus nodos no tenían controles de edición. Los terminales sí tenían handlers, pero el modelo visual no tenía una selección/control dedicado consistente.
+
+**Implementado:** `SymbolVectorEditor.tsx` conectado al borrador actual; dibujo por drag de línea/rectángulo/círculo, selección simple/Ctrl-múltiple, movimiento, tiradores de extremo y tamaño, duplicación, eliminación, undo/redo de la geometría editada, ajuste a cuadrícula, zoom, pan con botón central o Shift, selección/movimiento de puertos conservando IDs, selector base/estado y edición del atributo `d` de la ruta SVG base con validación de caracteres. Los paths importados siguen siendo una ruta SVG; no hay edición gráfica de nodos Bézier.
+
+**Automated gate:** 65 pruebas en 13 archivos pasan; `npm run build` pasa con advertencia de bundle >500 kB; `npm run lint` pasa sin advertencias. Se agregaron pruebas DOM con secuencias pointer para movimiento/redimensionado y edición de estados; no constituyen una validación física con ratón.
+
+**Navegador:** intento el 2026-11-14; Vite arrancó en `127.0.0.1:5175`, pero el host de acceso a navegador quedó indisponible. Por tanto, no hay comprobación visual real. La confirmación del usuario en navegador sigue siendo la puerta de aceptación; no comenzar símbolos aeronáuticos Nivel 3 antes de ella.
+
+Ver pasos manuales en `docs/GUIA-EDICION-GRAFICA.md`. Rotar/reflejar, clipboard copy/paste, edición directa de nodos de ruta, handles completos para polilíneas, y edición numérica de las propiedades de primitivas siguen pendientes.
+
 ### Conectividad e interacción inteligente — incremento C1 (2026-11-14)
 
 **Implementado localmente con alcance restringido:** interfaz de cable en el modelo semántico; drop sobre un único cable recto SVG M-L; vista previa con selector de pares de terminales si hay ambigüedad; sustitución por grafo JointJS y arreglo semántico bajo un snapshot undo/redo; rama, unión, interfaz incompleta/incompatible y ruta compleja rechazadas; lógica AND demostrativa con entradas configurables; overlay SVG animado configurable desde la cinta. Interacción V1 y la biblioteca maestra se mantienen separadas.
@@ -85,3 +107,114 @@ Añadir herramienta para junction explícito y una forma accesible de conservar 
 ### Símbolos-1: editor de símbolos
 
 Crear geometría SVG original, terminales identificados, variantes independientes por nivel y guardado en catálogo local. No importar referencias con scripts ni distribuir símbolos de fuente restringida.
+
+### Edición individual y precisión vectorial (2026-11-14)
+
+**Diagnóstico:** el SVG de base se presentaba como una sola figura seleccionable `__base-path`; las primitivas agregadas tenían identidad propia. No existían campos de coordenadas ni control de trazo por figura. Las curvas importadas carecían de nodos gráficos y solo tenían el editor textual de `d`.
+
+**Implementado:** subtrazados separados por `M/m`, IDs deterministas hasta que se guardan, traslación independiente con `offsetX/offsetY` sin alterar el `d` original; selección y movimiento del tramo lineal entre nodos, y nodos arrastrables únicamente para rutas abiertas `M/L/H/V`; edición individual de primitivas; campos X/Y y flechas 0,1/1/5 que no cuantizan al paso de cuadrícula; teclado de flechas con lienzo enfocado; ajuste de trazo por primitiva/subtrazado y valor predeterminado; esquema opcional compatible con catálogos previos; adaptador CAD con paths SVG separados para conservar estilos en las instancias y la exportación SVG.
+
+**Límites:** curvas Bézier, arcos y rutas cerradas se mueven como subtrazado, pero no exponen edición de nodos. Un `d` no segmentable permanece atómico y muestra la edición textual existente con validación. No hay entidades de grupo ni entrada/salida de edición por doble clic/Escape; rotación, reflexión, grupos, polilínea completa y curvas siguen pendientes. No se altera semántica eléctrica ni comportamiento de simulación.
+
+**Automated gate:** `npm test -- --reporter=dot` — 69 pruebas en 14 archivos pasan; `npm run build` — TypeScript y Vite pasan (chunk JS ~934 kB, advertencia de Vite sobre 500 kB); `npm run lint` — exit code 0; `git diff --check` — sin errores de whitespace. La matriz incluye parsing y segmentación, conservación del `d`, movimiento individual, nodos lineales, paso 0,1, trazo, validación/esquema, round-trip de catálogo y atributos de la representación JointJS.
+
+**Validación manual de navegador:** pendiente. La UI automatizada usa jsdom; no demuestra los gestos reales ni el archivo SVG abierto en Chrome. Usar `docs/GUIA-EDICION-GRAFICA.md`; la confirmación visual del usuario es la aceptación final.
+
+### Diseño multiestado de símbolos (2026-11-14)
+
+**Implementado:** apartado **Estados y posiciones** con tarjetas/miniaturas para geometría base y una lista sin cardinalidad máxima; creación de posiciones discretas, intermedias y de referencia continua; posición inicial explícita; duplicación explícita de una representación; edición independiente mediante el lienzo vectorial ya existente; comparación A/B y fundido gráfico; variables de control/observables, rango continuo opcional sin interpolación definida y transiciones directas, bidireccionales, condicionadas o no aplicables. El laboratorio permite seleccionar una posición, ver sus terminales gráficos y previsualizar transiciones con un fundido declarado como demostrativo. Los enlaces siguen identificando terminales por ID; cada geometría puede declarar posiciones gráficas propias.
+
+**Límites:** el laboratorio no evalúa condiciones, cambios de estado funcionales, variables continuas ni física; el fundido no es movimiento simulado. No se establecen tiempos, límites ni unidades por defecto. La interpolación geométrica continua no está implementada. La prueba interactiva en Chrome sigue pendiente.
+
+**Documentación:** contrato y decisión en `docs/ADR-007-estados-graficos.md`; pasos visuales en `docs/GUIA-ESTADOS-SIMBOLOS.md`.
+
+**Automated gate:** `npm test -- --reporter=dot` — 78 pruebas en 16 archivos pasan. Incluye crear/duplicar posiciones, orden inicial, transiciones ida/vuelta, validación del modelo, round-trip de snapshot y conexión con terminales visualmente remapeados sin cambio de ID. `npm run build` — TypeScript/Vite pasa (chunk JS ~952 kB; aviso del límite 500 kB). `npm run lint` — exit code 0 sin hallazgos. La verificación visual del apartado, edición del lienzo y transición queda pendiente en Chrome; seguir `docs/GUIA-ESTADOS-SIMBOLOS.md`.
+
+### Visibilidad del diseñador de estados y transiciones (2026-11-14)
+
+**Implementado localmente:** `Estados y posiciones` ahora es una pestaña principal del inspector y existe un botón con ese nombre sobre el lienzo. La pestaña muestra miniaturas de base/estados, añade, renombra, duplica y selecciona posiciones, permite borrado con confirmación y limpia variantes/transiciones asociadas conservando IDs de terminales. Las transiciones incluyen dirección, comando y condición opcionales (condición requerida para modo condicional). El laboratorio permite recorrer origen/destino como representaciones completas y mantiene un fundido opcional claramente etiquetado; interpolación geométrica y comportamiento continuo siguen pendientes.
+
+**Automated gate:** `npm test -- --reporter=dot` — 80 pruebas en 16 archivos pasan; incluye acceso a la pestaña, alta/duplicación, comando, cancelación de borrado y vista previa origen/destino con guardado/reapertura. `npm run build` pasa con aviso de chunk principal >500 kB; `npm run lint` pasa sin hallazgos. **Chrome:** no comprobado en esta sesión; Chrome estaba abierto, pero el host de automatización del navegador no estuvo disponible. El usuario debe confirmar el flujo manual descrito en `docs/GUIA-ESTADOS-SIMBOLOS.md` antes de considerar aceptada esta fase.
+
+### Portapapeles y copia de geometría entre estados (2026-11-14)
+
+**Diagnóstico:** alta de estado crea una variante vacía por diseño; faltaban Ctrl+A/C/X/V/D y el portapapeles interno. La copia desde otra representación reemplazaba directamente, sin confirmación ni opción de anexar. Duplicar estado copiaba IDs de primitivas/rutas, y la validación estricta detectó propiedades opcionales con `undefined` en geometrías clonadas.
+
+**Implementado:** portapapeles estructurado local para representación completa o selección de primitivas/subtrazados; atajos con lienzo enfocado y acciones visibles. Pegar conserva coordenadas y crea nuevos IDs gráficos; Ctrl+D desplaza una copia 5 unidades. Cortar/eliminar geometría no elimina puertos semánticos. Duplicar estado clona geométricamente con IDs gráficos nuevos. Copiar desde una representación permite agregar o reemplazar tras confirmación, con actualización inmediata de lienzo/miniatura.
+
+**Límites:** no hay intercambio con el portapapeles SVG del sistema ni agrupación de entidades gráficas fijas/móviles; no se implementa animación mecánica. La aceptación visual en Chrome queda pendiente; ver `docs/GUIA-COPIAR-GEOMETRIA-ESTADOS.md`.
+
+**Automated gate:** `npm test -- --reporter=dot` — 85 pruebas en 17 archivos pasan, incluidas selección total, copia/pegado entre representaciones, IDs gráficos nuevos, exactitud de coordenadas, cut/paste con undo/redo, reemplazo/agregado, validación de serialización e invariancia de IDs de terminal. `npm run build` — pasa con advertencia de bundle principal >500 kB. `npm run lint` — pasa sin hallazgos. Prueba manual del usuario en Chrome pendiente.
+**Automated gate final (2026-11-14):** `npm test` — 90 pruebas en 18 archivos pasan; incluye operaciones de jerarquía, referencias e IDs, estilos y serialización, además de prueba de UI de agrupación y duplicación. `npm run build` — TypeScript/Vite pasan; Vite informa que el bundle principal excede 500 kB. `npm run lint` — exit code 0, sin advertencias. `git diff --check` — sin errores de whitespace. **Validación manual de navegador:** pendiente; esta fase no se considera aceptada hasta que el usuario confirme el flujo de `docs/GUIA-AGRUPACION-VECTORIAL.md` en Chrome.
+
+### Corrección de selección por área SVG (2026-11-15)
+
+**Causa:** la selección utilizaba `linearPathNodes` como si fueran bounds y rechazaba cualquier ruta sin nodos M/L/H/V editables. El círculo central de la Fuente DC es un subtrazado SVG con arcos `A`; las rutas cerradas y curvas `C/Q/S/T` quedaban fuera. El código tampoco calculaba un rectángulo geométrico real para curvas ni recorría bounds transformados de grupos.
+
+**Implementado:** parser SVG de bounds analíticos para líneas, cuadráticas/cúbicas y arcos; incluye extremos de curvas y extremos angulares de arco, conserva intacto `d`. La selección por área usa bounds en coordenadas locales del lienzo después de convertir eventos con el viewBox (pan/zoom) y transformaciones acumuladas de grupos. Selector visible permite modo inclusión completa o intersección; se seleccionan grupos raíz o figuras independientes. La selección final se calcula desde inicio/fin del gesto, sin depender del último evento pointermove.
+
+**Regresión Fuente DC:** la prueba lee exactamente el path maestro, no lo modifica; mide el subtrazado circular y prueba selección múltiple de sus seis subtrazados. Incluye también círculos primitivos, rutas C/Q/S/T/A, exponentes, rutas cerradas y grupos anidados transformados.
+
+**Guía manual Chrome:** `docs/GUIA-SELECCION-AREA-FUENTE-DC.md`. La verificación visual en navegador sigue pendiente; no declarar cerrado hasta que el usuario confirme que el círculo queda resaltado tras soltar.
+
+**Automated gate:** build TypeScript/Vite pasa; lint pasa. El runner Vitest de esta sesión mostró fallas de infraestructura por timeout de arranque (18 workers) y demoras de entorno. Dos suites focalizadas pasaron antes de añadir cobertura directa del path DC; el nuevo test luego detectó una tolerancia de `toBeCloseTo` demasiado estricta y se ajustó. Se volverán a registrar resultados tras la siguiente ejecución completa.
+**Resultado final de verificación (2026-11-15):** `npm run build` — pasa con aviso de bundle principal >500 kB; `npm run lint` — pasa limpio; `npm test -- --pool=threads --maxWorkers=1 --testTimeout=20000 src/component-catalog/vector-geometry.test.ts src/component-catalog/SymbolVectorEditor.test.tsx` — 18/18 pasan. Las dos ejecuciones de suite completa no dieron un gate verde: Vitest reportó timeouts al iniciar workers; el intento con `--isolate=false` completó 57 pruebas y 8 errores de worker, y la corrida serial expiró cinco pruebas de ComponentStudio por lentitud del runner. Repetir suite completa en un entorno con worker startup normal. `git diff --check` pasa. Verificación Chrome: pendiente del usuario.
+
+**Cierre de gates (2026-11-15):** `npm run build` — correcto (TypeScript/Vite; aviso Vite de bundle >500 kB). `npm run lint` — correcto, sin hallazgos. `npm test -- --pool=threads --maxWorkers=1 --testTimeout=20000 src/component-catalog/vector-geometry.test.ts` — 6/6 pasan; la ejecución focalizada combinada previa de geometría y editor pasó 18/18. La suite completa `npm test` no se pudo completar por infraestructura: Vitest falló al iniciar workers; con un worker varias pruebas ajenas a esta corrección expiraron por lentitud, y con dos workers 57 pruebas pasaron pero hubo 8 fallos de arranque. `git diff --check` — sin errores. Aceptación Chrome aún pendiente del usuario.
+
+### Corrección de edición colectiva y agrupación SVG (2026-11-15)
+
+**Causa raíz confirmada:** el estado `selected` contenía todos los IDs de la selección de área, pero `setStroke()` solo resolvía y actualizaba el primer objeto seleccionado (`selectedShape` o `selectedPath`). Para la Fuente DC había una causa adicional decisiva: sus seis subtrazados nacían de segmentar `symbol.path` al vuelo, mientras el controlador escribía exclusivamente en `symbol.pathSubpaths`; como esa lista aún no existía en el borrador, el cambio de trazo no se persistía. Los estilos de grupo se guardaban en `group.style`, pero el SVG de edición no los heredaba de forma coherente. El movimiento por gesto cubría primitivas, no selecciones mixtas ni rutas/grupos como una operación.
+
+**Implementado:** operaciones puras resuelven selección visible a hojas vectoriales únicas y propagan color, espesor, opacidad, tipo de línea, extremos y uniones a todos los IDs incluidos. La edición materializa de forma lossless los subtrazados antes de guardar estilos, conserva cada `d` y los atributos no modificados, y muestra **Mixto** cuando las propiedades difieren. El movimiento colectivo atiende primitivas, rutas y grupos y evita desplazar dos veces una figura cuyo grupo también está seleccionado. Agrupar consume la selección, conserva IDs de geometría y terminales, y estilos/matrices se reflejan en lienzo, miniaturas y proyección CAD/SVG. Desagrupar materializa la matriz afín en los hijos (incluidas rutas curvas) para mantener la posición/escala y estilos visibles sin aplanar el trazado. Las matrices se validan como seis valores numéricos; la opacidad es opcional y validada en rango.
+
+**Regresión obligatoria:** el test selecciona el path original de `generic.dc-source` sin mutar el catálogo maestro, verifica seis subtrazados, color azul, espesor 3, agrupación, movimiento, escala 50%, estilo de grupo, desagrupación y persistencia de IDs/transformación. Otra prueba comprueba la matriz, color, espesor y opacidad que recibe la parte SVG de JointJS para exportación. Incluye selección mixta, estilos mixtos, grupos anidados, movimiento sin doble transformación y round-trip JSON.
+
+**Guía manual Chrome:** `docs/GUIA-EDICION-COLECTIVA-AGRUPACION.md`. Debe ejecutarse sobre una copia borrador de la Fuente DC para no alterar la definición maestra. La comprobación visual real en Chrome sigue pendiente del usuario; esta fase no se acepta hasta su confirmación.
+
+**Gates automatizados finales (2026-11-15):** `npm test` — 100 pruebas en 18 archivos pasan; `npm run build` — TypeScript y Vite pasan con aviso de chunk minificado de 985.82 kB (>500 kB); `npm run lint` — exit code 0; `git diff --check` — sin errores (Git avisó de normalización LF/CRLF en archivos locales ya modificados). Rama confirmada `feature/interaccion`. La validación manual local del usuario en Chrome sigue pendiente; no se realizó validación de producción.
+
+## Incremento de paleta vectorial (2026-11-15)
+
+- Incorporada paleta de selección, línea, círculo, cuadrado, rectángulo, triángulo, polígono, polilínea, curva Bézier aproximada y edición de vértices sobre el editor existente.
+- Añadidos trazados cerrados y estilos de relleno opcionales al contrato de primitivas; el adaptador CAD conserva el cierre `Z` para polígonos.
+- Rectángulos y círculos pueden convertirse explícitamente en rutas poligonales editables; se conserva el identificador de la primitiva. Los tiradores de la herramienta de vértices permiten mover nodos individualmente.
+- La eliminación de lado convierte un polígono cerrado en ruta abierta o divide una polilínea abierta en segmentos independientes. Se añadió exportación SVG del lienzo vectorial, quitando cuadrícula y controles temporales.
+- Verificación automatizada focalizada: 17 pruebas del editor vectorial; suite completa, build TypeScript/Vite y lint. Pendiente validación manual en Chrome.
+- Limitación: la herramienta Bézier crea una aproximación poligonal muestreada; no expone manejadores de control cúbicos. No declarar edición Bézier nativa.
+
+## Diseñador vectorial tipo Visio — Etapa A (2026-11-15)
+
+**Alcance:** reorganización del editor existente en cuatro áreas de trabajo: biblioteca de componentes existente, galería categorizada de formas, lienzo vectorial y propiedades contextuales de la figura seleccionada. La ficha maestra permanece en su panel técnico independiente. La galería soporta arrastrar formas básicas, polígonos regulares configurables y líneas al lienzo, o activar herramientas de dibujo. El inspector contextual presenta dimensiones y, para líneas, marcadores y longitud/separación de trazos; color, espesor, opacidad, relleno y estilo se aplican a la selección. El esquema JSON conserva esos atributos en primitivas y estilos de grupo.
+
+**Automated gate:** la prueba focal `SymbolVectorEditor.test.tsx` verifica arrastrar un polígono desde la galería, sus lados/dimensiones, crear una línea, configurar marcador y patrón discontinuo; más las regresiones previas del editor. Ejecutar suite completa, build, lint y `git diff --check` al cerrar el incremento.
+
+**Criterios manuales:** seguir `docs/GUIA-ETAPA-A-GALERIA-INSPECTOR.md` en Chrome. La validación del navegador no se considera completada desde jsdom.
+
+**Pendiente para etapas posteriores:** guías y snapping inteligente, alineación/distribución, orden de apilamiento y bloqueo. Bézier sigue aproximada y sin tiradores de control. No iniciar B–D hasta revisión y aceptación del usuario.
+
+**Gate automatizado (2026-11-15):** `npm test` — 105 pruebas en 18 archivos pasan; `npm run build` — TypeScript/Vite pasan (bundle principal 999.93 kB, advertencia Vite por superar 500 kB); `npm run lint` — exit code 0; `git diff --check` — sin errores de whitespace (solo avisos CRLF de Git). La automatización Chrome no pudo enumerar páginas porque el perfil de DevTools reportó que el navegador ya está ejecutándose; el recorrido manual continúa pendiente según la guía.
+
+## Etapa B1 — inspector contextual, elipse y eliminación (2026-11-15)
+
+**Diagnóstico:** `circle` guardaba una única dimensión y al editar ancho/alto imponía el mismo diámetro. Faltaban controles de proporción, radios X/Y y un botón de borrado fuera del menú plegable; Supr tampoco estaba conectado al lienzo.
+
+**Implementado:** círculos legados conservan su formato de tres coordenadas. Al desactivar **Mantener proporción** y editar dimensiones, la primitiva conserva su ID y pasa a una geometría elíptica (cuatro coordenadas + `ellipse: true`). El inspector expone diámetro/radios/dimensiones/posición, trazo y color. Polígonos regulares muestran lados, dimensiones, giro y relleno. La selección se indica con halo naranja para que el color real siga visible al editar. Se añadió **Eliminar** visible y tecla `Supr` cuando el lienzo tiene foco; las operaciones entran en el historial undo/redo y no borran puertos semánticos. El esquema JSON, miniaturas, adaptador CAD y el laboratorio representan la elipse; la rotación del polígono se serializa y proyecta a SVG.
+
+**Compatibilidad y rollback:** `ellipse` y `rotation` son propiedades opcionales; no hay migración ni reescritura de registros previos. Para revertir solo este incremento, revertir los cambios de B1 en el editor vectorial, tipos/esquema, representación CAD/miniaturas/laboratorio, prueba y esta sección documental; no usar reset/clean ni revertir otros cambios locales de la rama.
+
+**Automated gate:** `npm test` — 107 pruebas en 18 archivos pasan, incluyendo conversión círculo→elipse con ID estable, edición de dimensiones/radios, estilo, polígono/lados/rotación, borrado por botón y Supr con deshacer, round-trip JSON/CAD y snapshot del catálogo maestro. `npm run build` — TypeScript/Vite pasan; bundle principal 1003.66 kB y aviso del límite de 500 kB. `npm run lint` — exit code 0.
+
+**Validación manual local:** pendiente de tu recorrido en Chrome con `docs/GUIA-B1-INSPECTOR-ELIPSE.md`. No se considera aceptado hasta confirmar selección/edición con ratón, borrado/undo, guardado/reapertura del borrador y ausencia de cambios en definiciones maestras. B2 (edición de lado), B3 (imán calibrable) y B4 (organización) permanecen detenidos.
+
+## L1 — Bibliotecas y clasificación no restrictivas (2026-11-15)
+
+**Diagnóstico verificado:** `ComponentRecord` proporciona identidad maestra, pero `ComponentRevision.family` y `ata` son campos propios de revisión; no hay entidades independientes para bibliotecas, categorías ni membresías. `availableSymbolVariants()` proyecta las variantes existentes y el adaptador CAD mantiene identidad/revisión/variante en los stencils e instancias. No obstante, `filterSymbolDefinitions()` exige coincidencia con `drawingLevel`; en vista ATA también excluye símbolos sin el ATA seleccionado. `App.tsx` construye árbol y conteos desde ATA asignados a stencils y contiene una tabla parcial de nombres. El comando de inserción no repite estas restricciones: es el filtro del panel el que limita lo visible. `ComponentStudio` aún presenta una categoría fija “Eléctricos”. Las hojas y el proyecto ya guardan nivel documental, mientras `ComponentInstance` guarda nivel/variante seleccionada.
+
+**Modelo propuesto y evolución de ADR:** `docs/ADR-008-bibliotecas-clasificacion-no-restrictiva.md` propone IDs separados para definición maestra, revisión, representación gráfica, biblioteca, categoría, membresía, instancia CAD y clasificación ATA documental. Bibliotecas, niveles y ATA organizan y filtran a elección del usuario; no condicionan elegibilidad ni conectividad. El ADR-008 precisa ADR-003 sin borrar su historial: conserva la distinción de niveles y ATA múltiple, pero reemplaza como objetivo futuro el filtro CAD obligatorio por filtros de navegación opcionales.
+
+**Transición:** mantener lectura de catálogo schema v1, IDs maestros, revisiones, `variantId`, `definitionId`, terminales y conexiones. Proyectar los campos ATA existentes como metadatos heredados; no transformarlos automáticamente en membresías. Añadir campos/versiones de forma aditiva solo en un incremento posterior y no reescribir `localStorage` ni JSON exportado. Mover/retirar asociaciones y archivar no modificarán instancias ni eliminarán definiciones. Sin cambios de código o de almacenamiento en L1.
+
+**Automated gate (2026-11-15):** `npm test` — 107 pruebas en 18 archivos pasan; `npm run build` — TypeScript/Vite pasan con advertencia por bundle principal de 1,003.66 kB (>500 kB); `npm run lint` — exit code 0. No se añadieron pruebas de comportamiento porque L1 no cambia contratos ni ejecución; al implementar el modelo en una fase autorizada se requieren pruebas de compatibilidad v1, membresías múltiples, referencias de instancia estables y filtros de catálogo no restrictivos.
+
+**Límite/decisión pendiente:** la propuesta de ADR-008 queda pendiente de revisión del usuario. No iniciar L2 (administración de bibliotecas), L3 (integración CAD) ni L4 (importar/exportar/archivar) hasta autorización. No se ha cambiado el catálogo maestro ni se han creado símbolos aeronáuticos.

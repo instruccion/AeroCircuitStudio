@@ -36,6 +36,8 @@ export interface SymbolDefinition {
   catalogComponentId?: string
   ata?: string[]
   portPositions?: Record<string, { x: number; y: number }>
+  svgParts?: Array<{ id: string; d: string; offsetX: number; offsetY: number; transform?: string; stroke?: { width: number; color: string; dash: 'solid' | 'dashed' | 'dotted'; lineCap: 'butt' | 'square' | 'round'; lineJoin: 'miter' | 'round' | 'bevel'; opacity?: number; fill?: string; fillOpacity?: number; dashLength?: number; dashGap?: number; markerStart?: 'none' | 'arrow' | 'circle' | 'square'; markerEnd?: 'none' | 'arrow' | 'circle' | 'square'; markerSize?: number } }>
+  svgDefaultStroke?: { width: number; color: string; dash: 'solid' | 'dashed' | 'dotted'; lineCap: 'butt' | 'square' | 'round'; lineJoin: 'miter' | 'round' | 'bevel' }
 }
 
 export interface ComponentInstance {
@@ -287,7 +289,9 @@ function assertSafeGraphValue(value: unknown): void {
     if (key === 'markup' && (!Array.isArray(item) || item.some((node) => {
       if (!node || typeof node !== 'object') return true
       const entry = node as Record<string, unknown>
-      return entry.tagName !== 'circle' || typeof entry.selector !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(entry.selector) || Object.keys(entry).some((name) => !['tagName', 'selector'].includes(name))
+      const validCircle = entry.tagName === 'circle' && typeof entry.selector === 'string' && /^[a-zA-Z][a-zA-Z0-9_-]*$/.test(entry.selector)
+      const validVectorPath = entry.tagName === 'path' && typeof entry.selector === 'string' && /^vectorPart\d+$/.test(entry.selector)
+      return !(validCircle || validVectorPath) || Object.keys(entry).some((name) => !['tagName', 'selector'].includes(name))
     }))) throw new Error('El proyecto contiene markup SVG no permitido; solo se aceptan círculos de terminal con selector.')
     assertSafeGraphValue(item)
   }

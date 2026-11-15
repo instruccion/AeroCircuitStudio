@@ -1,6 +1,8 @@
 import Ajv2020 from 'ajv/dist/2020.js'
 import schema from './schema.json'
 import type { ComponentCatalog, ComponentDomain, ComponentPort, ComponentRecord, ComponentRevision, ConnectionInterfaceDefinition, SymbolDefinition } from './types'
+import { validateParameterDefinition } from './editing'
+import { parseSvgMatrix, splitSvgSubpaths } from './vector-geometry'
 
 export const CATALOG_STORAGE_KEY = 'aerocircuit.component-catalog.v1'
 export const CATALOG_UPDATED_EVENT = 'aerocircuit:component-catalog-updated'
@@ -74,12 +76,60 @@ export function assertValidCatalog(value: unknown): asserts value is ComponentCa
     ids.add(record.id)
     if (!record.revisions.some((item) => item.revisionId === record.currentRevisionId)) throw new Error(`La revisión actual de ${record.id} no existe.`)
     for (const rev of record.revisions) {
-      const graphics = [rev.symbol, ...(rev.symbolVariants ?? [])]
+      if (rev.defaultInlinePorts) {
+        const { firstPortId, secondPortId } = rev.defaultInlinePorts
+        const first = rev.ports.find((port) => port.id === firstPortId)
+        const second = rev.ports.find((port) => port.id === secondPortId)
+        if (firstPortId === secondPortId || !first || !second || first.domain !== second.domain || first.interfaceId !== second.interfaceId || !['passive', 'bidirectional'].includes(first.direction) || !['passive', 'bidirectional'].includes(second.direction)) throw new Error(`Terminales predeterminados en línea inválidos en ${record.id}.`)
+      }
+      if (new Set((rev.stateVariants ?? []).map((variant) => variant.stateId)).size !== (rev.stateVariants ?? []).length || rev.stateVariants?.some((variant) => !rev.behavior.states.includes(variant.stateId))) throw new Error(`Hay una variante visual asociada a un estado inexistente o duplicado en ${record.id}.`)
+      const operational = rev.behavior.operationalModel
+      if (operational) {
+        const positionIds = new Set(operational.positions.map((position) => position.id))
+        const positionLabels = operational.positions.map((position) => position.label.trim().toLocaleLowerCase())
+        if (positionIds.size !== operational.positions.length || new Set(positionLabels).size !== positionLabels.length || operational.positions.some((position) => !position.label.trim() || !rev.behavior.states.includes(position.id)) || operational.positions.filter((position) => position.initial).length !== (operational.positions.length ? 1 : 0)) throw new Error(`Las posiciones operativas son duplicadas o no corresponden a estados en ${record.id}; debe existir exactamente una posición inicial.`)
+        if (operational.transitions.some((transition) => !positionIds.has(transition.fromPositionId) || !positionIds.has(transition.toPositionId) || (transition.mode === 'conditional' && !transition.condition?.trim()))) throw new Error(`La transición operativa tiene referencias inválidas o carece de condición en ${record.id}.`)
+        const { minimum, maximum } = operational.continuousRange
+        if (minimum !== null && maximum !== null && minimum > maximum) throw new Error(`El rango continuo está invertido en ${record.id}.`)
+      }
+      if (rev.parameters.some((parameter) => validateParameterDefinition(parameter).length > 0)) throw new Error(`Parámetro fuera de límites o con tipo incorrecto en ${record.id}.`)
+      const workflow = rev.reviewWorkflow
+      if (workflow?.stage === 'in_test' && !workflow.tester?.trim()) throw new Error(`El ensayo de ${record.id} requiere un responsable.`)
+      if (workflow?.stage === 'reviewed' && (!workflow.reviewer?.trim() || workflow.evidence.length === 0)) throw new Error(`La revisión de ${record.id} requiere responsable y evidencia.`)
+      if (workflow?.stage === 'approved_for_library' && (!workflow.approver?.trim() || workflow.evidence.length === 0 || workflow.externalApproval !== 'none')) throw new Error(`La aprobación interna de ${record.id} requiere responsable, evidencia y no debe presentarse como aprobación externa.`)
+      const graphics = [rev.symbol, ...(rev.symbolVariants ?? []), ...(rev.stateVariants ?? []).map((variant) => variant.symbol)]
       if (new Set((rev.symbolVariants ?? []).map((variant) => variant.level)).size !== (rev.symbolVariants ?? []).length) throw new Error(`Hay variantes de nivel duplicadas en ${record.id}.`)
       for (const graphic of graphics) {
         if (!/^[MmLlHhVvCcSsQqTtAaZz0-9eE+.,\-\s]*$/.test(graphic.path)) throw new Error(`Ruta SVG no permitida en ${record.id}; solo se acepta geometría path.`)
+        const strokeStyles = [graphic.defaultStroke, ...(graphic.pathSubpaths ?? []).map((item) => item.stroke), ...graphic.primitives.map((item) => item.stroke)]
+        if (strokeStyles.some((style) => style && (!Number.isFinite(style.width) || style.width <= 0 || style.width > 20 || !/^#[0-9a-f]{6}$/i.test(style.color) || !['solid', 'dashed', 'dotted'].includes(style.dash) || !['butt', 'square', 'round'].includes(style.lineCap) || !['miter', 'round', 'bevel'].includes(style.lineJoin) || (style.opacity !== undefined && (!Number.isFinite(style.opacity) || style.opacity < 0 || style.opacity > 1))))) throw new Error(`Propiedad de trazo inválida en ${record.id}.`)
+        if (graphic.primitives.some((item) => item.transform !== undefined && !parseSvgMatrix(item.transform)) || (graphic.pathSubpaths ?? []).some((item) => item.transform !== undefined && !parseSvgMatrix(item.transform))) throw new Error(`Transformación gráfica inválida en ${record.id}.`)
+        if (graphic.pathSubpaths && (new Set(graphic.pathSubpaths.map((item) => item.id)).size !== graphic.pathSubpaths.length || graphic.pathSubpaths.some((item) => !item.id || !item.d.trim() || !Number.isFinite(item.offsetX) || !Number.isFinite(item.offsetY) || !/^[MmLlHhVvCcSsQqTtAaZz0-9eE+.,\-\s]*$/.test(item.d)))) throw new Error(`Subtrazados SVG inválidos en ${record.id}.`)
         if (graphic.primitives.some((item) => item.points.some((coordinate) => !Number.isFinite(coordinate)))) throw new Error(`Geometría no finita en ${record.id}.`)
         if (Object.values(graphic.portPositions ?? {}).some((position) => position.x < 0 || position.y < 0 || position.x > graphic.width || position.y > graphic.height)) throw new Error(`Terminal gráfico fuera de variante en ${record.id}.`)
+        const groups = graphic.groups ?? []
+        if (groups.some((group) => group.style?.opacity !== undefined && (!Number.isFinite(group.style.opacity) || group.style.opacity < 0 || group.style.opacity > 1))) throw new Error(`Opacidad de grupo inválida en ${record.id}.`)
+        const groupById = new Map(groups.map((group) => [group.id, group]))
+        if (groupById.size !== groups.length) throw new Error(`IDs de grupo duplicados en ${record.id}.`)
+        const primitiveIds = new Set(graphic.primitives.map((item) => item.id))
+        const pathIds = new Set((graphic.pathSubpaths ?? splitSvgSubpaths(graphic.path) ?? []).map((item) => item.id))
+        const parentCounts = new Map<string, number>()
+        for (const group of groups) {
+          if (!group.name.trim() || ![group.bounds.x, group.bounds.y, group.bounds.width, group.bounds.height, group.transform.x, group.transform.y, group.transform.scaleX, group.transform.scaleY].every(Number.isFinite) || group.bounds.width <= 0 || group.bounds.height <= 0 || group.transform.scaleX <= 0 || group.transform.scaleY <= 0) throw new Error(`Grupo gráfico inválido en ${record.id}.`)
+          for (const child of group.children) {
+            const exists = child.type === 'group' ? groupById.has(child.id) : child.type === 'path' ? pathIds.has(child.id) : primitiveIds.has(child.id)
+            if (!exists) throw new Error(`El grupo ${group.id} referencia geometría inexistente en ${record.id}.`)
+            const key = `${child.type}:${child.id}`; const count = (parentCounts.get(key) ?? 0) + 1; parentCounts.set(key, count)
+            if (count > 1) throw new Error(`Una figura pertenece a más de un grupo en ${record.id}.`)
+          }
+        }
+        const visit = (id: string, trail = new Set<string>()) => {
+          if (trail.has(id)) throw new Error(`La jerarquía de grupos contiene un ciclo en ${record.id}.`)
+          const group = groupById.get(id); if (!group) return
+          const next = new Set(trail); next.add(id)
+          for (const child of group.children) if (child.type === 'group') visit(child.id, next)
+        }
+        groups.forEach((group) => visit(group.id))
       }
       if (new Set(rev.ports.map((item) => item.id)).size !== rev.ports.length) throw new Error(`Puertos duplicados en ${record.id}.`)
       if (rev.ports.some((item) => item.x < 0 || item.y < 0 || item.x > rev.symbol.width || item.y > rev.symbol.height)) throw new Error(`Puerto fuera de geometría en ${record.id}.`)
