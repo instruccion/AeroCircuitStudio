@@ -60,3 +60,7 @@ La clasificación técnica de aplicabilidad y la etiqueta organizativa ATA neces
 ## Verificación y reversión
 
 La verificación de L1 consiste en contrastar este modelo con contratos y filtros actuales y ejecutar la suite/build/lint sin cambios funcionales. No hay rollback de datos porque no hay mutación de datos. Para retirar esta propuesta documental, eliminar únicamente este ADR y su entrada L1 del plan; conservar ADR-001–007 y todos los datos existentes.
+
+## Revisión del usuario y autorización de L2 (2026-11-15)
+
+El usuario aprobó iniciar la implementación L2 conforme a este modelo. Se confirma que biblioteca, nivel y ATA son metadatos organizativos y no reglas de compatibilidad o elegibilidad de inserción. L2.1 añade un registro local separado y validado, sin migrar el catálogo anterior ni crear membresías automáticas. La autorización no implica aceptación de LIB-01: la creación, renombrado, persistencia en Chrome y disponibilidad de los 12 componentes existentes requieren la prueba manual descrita en `REGISTRO_ACEPTACION_FUNCIONAL.md`. L2.2 y posteriores permanecen fuera de este incremento.

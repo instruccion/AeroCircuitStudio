@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { assertValidCatalog, CONNECTION_INTERFACES, currentRevision, DEFAULT_CATALOG, localComponentRepository } from './component-catalog/catalog'
 import type { ComponentCatalog, ComponentDomain, ComponentPort, ComponentRecord, ComponentRevision, ParameterDefinition, SymbolDefinition } from './component-catalog/types'
 import type { OperatingPosition, OperationalTransition, SymbolDefinition as GraphicDefinition } from './component-catalog/types'
@@ -12,6 +12,8 @@ import { parseSafeSvgGeometry } from './component-catalog/svg-import'
 import { appendGraphicRepresentation, replaceGraphicRepresentation } from './component-catalog/vector-clipboard'
 import { groupPathForChild } from './component-catalog/vector-groups'
 import { DEFAULT_GRAPHIC_STROKE, splitSvgSubpaths, svgDashArray } from './component-catalog/vector-geometry'
+import { createLibrary, DEFAULT_LIBRARY_REGISTRY, localLibraryRepository, renameLibrary } from './component-catalog/libraries'
+import type { LibraryRegistry } from './component-catalog/libraries'
 import './ComponentStudio.css'
 
 const tabs = ['Identificación', 'Símbolo', 'Terminales', 'Características', 'Estados y posiciones', 'Comportamiento', 'Fallas', 'Validación'] as const
@@ -41,6 +43,7 @@ function makeEmpty(id: string): ComponentRecord {
 }
 function uid(prefix: string) { return `${prefix}-${crypto.randomUUID().slice(0, 8)}` }
 function readInitialCatalog() { try { return { catalog: localComponentRepository.load(), error: null as string | null } } catch (error) { return { catalog: structuredClone(DEFAULT_CATALOG), error: error instanceof Error ? error.message : 'El catálogo local no se pudo validar; importa una copia correcta antes de guardar.' } } }
+function readInitialLibraryRegistry() { try { return { registry: localLibraryRepository.load(), error: null as string | null } } catch (error) { return { registry: structuredClone(DEFAULT_LIBRARY_REGISTRY), error: error instanceof Error ? error.message : 'El registro de bibliotecas local no se pudo validar.' } } }
 
 function ReviewWorkflowPanel({ revision, responsible, evidence, onResponsible, onEvidence, onTransition }: { revision: ComponentRevision; responsible: string; evidence: string; onResponsible: (value: string) => void; onEvidence: (value: string) => void; onTransition: (action: 'begin_test' | 'review' | 'approve') => void }) {
   const workflow = revision.reviewWorkflow
@@ -112,12 +115,20 @@ function StateVariantPanel({ revision, activeState, onSelectState, onAddPosition
 
 export default function ComponentStudio({ onBack }: { onBack: () => void }) {
   const [initialCatalog] = useState(readInitialCatalog)
+  const [initialLibraries] = useState(readInitialLibraryRegistry)
   const [catalog, setCatalog] = useState<ComponentCatalog>(initialCatalog.catalog)
+  const [libraryRegistry, setLibraryRegistry] = useState<LibraryRegistry>(initialLibraries.registry)
   const [catalogLoadError, setCatalogLoadError] = useState<string | null>(initialCatalog.error)
+  const [libraryRegistryError] = useState<string | null>(initialLibraries.error)
   const [selectedId, setSelectedId] = useState(catalog.components[0]?.id ?? '')
+  const [selectedLibraryId, setSelectedLibraryId] = useState('all')
   const [tab, setTab] = useState<Tab>('Identificación')
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState(initialCatalog.error ? `Catálogo local no válido: ${initialCatalog.error}` : 'Biblioteca local · cambios pendientes')
+  const [libraryNotice, setLibraryNotice] = useState(initialLibraries.error ?? 'Las bibliotecas organizan el catálogo; no cambian las definiciones técnicas.')
+  const [libraryForm, setLibraryForm] = useState<{ libraryId: string | null } | null>(null)
+  const [libraryName, setLibraryName] = useState('')
+  const [libraryDescription, setLibraryDescription] = useState('')
   const [dirty, setDirty] = useState(false)
   const [labMode, setLabMode] = useState(false)
   const [editorVisualState, setEditorVisualState] = useState('base')
@@ -126,12 +137,18 @@ export default function ComponentStudio({ onBack }: { onBack: () => void }) {
   const fileRef = useRef<HTMLInputElement>(null)
   const filtered = useMemo(() => catalog.components.filter((record) => {
     const revision = currentRevision(record)
-    return `${revision.name} ${revision.code} ${revision.family} ${revision.domains.map((item) => labels[item]).join(' ')}`.toLowerCase().includes(query.toLowerCase())
-  }), [catalog, query])
+    const memberships = libraryRegistry.memberships.filter((membership) => membership.symbolDefinitionId === record.id)
+    const selected = selectedLibraryId === 'all' || (selectedLibraryId === 'unclassified' ? memberships.length === 0 : memberships.some((membership) => membership.libraryId === selectedLibraryId))
+    return selected && `${revision.name} ${revision.code} ${revision.family} ${revision.domains.map((item) => labels[item]).join(' ')}`.toLowerCase().includes(query.toLowerCase())
+  }), [catalog, libraryRegistry, query, selectedLibraryId])
   const record = catalog.components.find((item) => item.id === selectedId) ?? filtered[0]
   const revision = record ? currentRevision(record) : null
   const editorSymbol = revision && editorVisualState !== 'base' ? revision.stateVariants?.find((variant) => variant.stateId === editorVisualState)?.symbol ?? { ...structuredClone(revision.symbol), path: '', pathSubpaths: [], primitives: [], portPositions: {} } : revision?.symbol
   const selectedLevel = revision?.symbol.level ?? 3
+  const activeLibraries = libraryRegistry.libraries.filter((item) => item.status === 'active').sort((a, b) => a.order - b.order)
+  const selectedLibrary = libraryRegistry.libraries.find((item) => item.id === selectedLibraryId)
+  const countInLibrary = (libraryId: string) => catalog.components.filter((component) => libraryRegistry.memberships.some((membership) => membership.symbolDefinitionId === component.id && membership.libraryId === libraryId)).length
+  const unclassifiedCount = catalog.components.filter((component) => !libraryRegistry.memberships.some((membership) => membership.symbolDefinitionId === component.id)).length
   const update = (fn: (item: ComponentRevision) => ComponentRevision) => {
     if (!record || !revision) return
     if (revision.revisionId !== record.currentRevisionId || revision.lifecycle !== 'draft' || ['reviewed', 'approved_for_library'].includes(revision.reviewWorkflow?.stage ?? 'draft')) { setNotice('Las revisiones revisadas/publicadas son de solo lectura; crea una revisión nueva para editarlas.'); return }
@@ -150,6 +167,33 @@ export default function ComponentStudio({ onBack }: { onBack: () => void }) {
     setCatalog((value) => ({ ...value, components: [copy, ...value.components] })); setSelectedId(id); setEditorVisualState('base'); setDirty(true); setNotice('Copia creada como borrador independiente')
   }
   const save = () => { if (catalogLoadError) { setNotice('Guardado bloqueado para preservar el catálogo local inválido; importa un JSON válido primero.'); return } try { assertValidCatalog(catalog); localComponentRepository.save(catalog); setDirty(false); setNotice('Catálogo guardado en este navegador') } catch (error) { setNotice(error instanceof Error ? error.message : 'No se pudo guardar') } }
+  const persistLibraryRegistry = (next: LibraryRegistry, selectedId?: string) => {
+    if (libraryRegistryError) { setLibraryNotice('Guardado de bibliotecas bloqueado para preservar el registro local inválido.'); return }
+    try {
+      localLibraryRepository.save(next)
+      setLibraryRegistry(next)
+      if (selectedId) setSelectedLibraryId(selectedId)
+      setLibraryForm(null); setLibraryName(''); setLibraryDescription('')
+      setLibraryNotice('Biblioteca guardada en este navegador; su ID y las definiciones de símbolos se conservan.')
+    } catch (error) { setLibraryNotice(error instanceof Error ? error.message : 'No se pudo guardar la biblioteca.') }
+  }
+  const beginCreateLibrary = () => { if (libraryRegistryError) return; setLibraryName(''); setLibraryDescription(''); setLibraryForm({ libraryId: null }) }
+  const beginRenameLibrary = (libraryId: string) => {
+    if (libraryRegistryError) return
+    const library = libraryRegistry.libraries.find((item) => item.id === libraryId)
+    if (!library) return
+    setLibraryName(library.name); setLibraryDescription(library.description ?? ''); setLibraryForm({ libraryId })
+  }
+  const submitLibraryForm = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    try {
+      const next = libraryForm?.libraryId
+        ? renameLibrary(libraryRegistry, libraryForm.libraryId, libraryName, libraryDescription)
+        : createLibrary(libraryRegistry, libraryName, libraryDescription)
+      const savedLibraryId = libraryForm?.libraryId ?? next.libraries[next.libraries.length - 1]!.id
+      persistLibraryRegistry(next, savedLibraryId)
+    } catch (error) { setLibraryNotice(error instanceof Error ? error.message : 'No se pudo guardar la biblioteca.') }
+  }
   const createRevision = () => {
     if (!record || !revision) return
     const nextNo = Math.max(...record.revisions.map((item) => item.revision)) + 1
@@ -237,7 +281,43 @@ export default function ComponentStudio({ onBack }: { onBack: () => void }) {
     <header className="cs-header"><button onClick={onBack}>← Editor CAD</button><div className="cs-brand">AEROCIRCUIT STUDIO <span>/ BIBLIOTECA DE COMPONENTES</span></div><div className="cs-head-actions"><span className="cs-save-state">{dirty ? '● Sin guardar' : '● Local'}</span><button onClick={duplicate}>Duplicar</button><button onClick={() => fileRef.current?.click()}>Importar</button><button onClick={exportJson}>Exportar</button><button onClick={validate}>Validar</button><button className="cs-primary" onClick={save} disabled={Boolean(catalogLoadError)} title={catalogLoadError ?? undefined}>Guardar</button><input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(event) => void importJson(event.target.files?.[0])}/></div></header>
     <section className="cs-toolbar"><div><span className="cs-kicker">BIBLIOTECA LOCAL</span><strong>{catalog.components.length} componentes</strong></div><button className="cs-primary" onClick={newComponent}>＋ Crear componente</button><button onClick={() => setLabMode(true)}>Probar en laboratorio</button><button onClick={createRevision}>Nueva revisión</button><span className="cs-version-current">Revisión actual · {revision.version}</span><span className="cs-notice">{notice}</span></section>
     <div className="cs-workspace">
-      <aside className="cs-library"><div className="cs-panel-title">Biblioteca <span>⌕</span></div><input className="cs-search" placeholder="Buscar por nombre, código, dominio…" value={query} onChange={(event) => setQuery(event.target.value)}/><div className="cs-category">▾ Eléctricos</div><div className="cs-list">{filtered.map((item) => { const rev = currentRevision(item); return <button key={item.id} className={item.id === record.id ? 'selected' : ''} onClick={() => { setSelectedId(item.id); setEditorVisualState('base') }}><SymbolThumbnail symbol={rev.symbol}/><span>{rev.name}<small>{rev.code} · {rev.domains.map((d) => labels[d]).join(', ')}</small></span><i>{rev.lifecycle === 'draft' ? 'BORRADOR' : rev.lifecycle}</i></button>})}</div><div className="cs-library-footer">Los elementos genéricos no están aprobados para instalación.</div></aside>
+      <aside className="cs-library">
+        <div className="cs-panel-title">Bibliotecas <span>{catalog.components.length} símbolos</span></div>
+        <input className="cs-search" placeholder="Buscar por nombre, código, dominio…" value={query} onChange={(event) => setQuery(event.target.value)}/>
+        <nav className="cs-library-navigation" aria-label="Bibliotecas y filtros">
+          <div className="cs-library-shortcuts">
+            <button aria-pressed={selectedLibraryId === 'all'} onClick={() => setSelectedLibraryId('all')}>Todos los símbolos <b>{catalog.components.length}</b></button>
+            <button aria-pressed={selectedLibraryId === 'unclassified'} onClick={() => setSelectedLibraryId('unclassified')}>Sin clasificar <b>{unclassifiedCount}</b></button>
+          </div>
+          <div className="cs-library-tree-heading">Bibliotecas</div>
+          <div className="cs-library-tree">
+            {activeLibraries.map((library) => {
+              const categories = libraryRegistry.categories.filter((item) => item.libraryId === library.id).sort((a, b) => a.order - b.order)
+              return <section key={library.id} className="cs-library-tree-item">
+                <button className="cs-library-select" aria-pressed={selectedLibraryId === library.id} onClick={() => setSelectedLibraryId(library.id)}><span>▸</span>{library.name}<b>{countInLibrary(library.id)}</b></button>
+                <details><summary>Categorías ({categories.length})</summary><ul>{categories.map((category) => <li key={category.id}>{category.name}</li>)}</ul></details>
+              </section>
+            })}
+          </div>
+          <div className="cs-library-actions">
+            <button type="button" onClick={beginCreateLibrary} disabled={Boolean(libraryRegistryError)}>＋ Nueva biblioteca</button>
+            {selectedLibrary && <button type="button" onClick={() => beginRenameLibrary(selectedLibrary.id)} disabled={Boolean(libraryRegistryError)}>Renombrar biblioteca</button>}
+          </div>
+          {libraryForm && <form className="cs-library-form" aria-label={libraryForm.libraryId ? 'Renombrar biblioteca' : 'Crear biblioteca'} onSubmit={submitLibraryForm}>
+            <strong>{libraryForm.libraryId ? 'Renombrar biblioteca' : 'Nueva biblioteca'}</strong>
+            {libraryForm.libraryId && <small>ID estable: {libraryForm.libraryId}</small>}
+            <label>Nombre de biblioteca<input autoFocus required maxLength={100} value={libraryName} onChange={(event) => setLibraryName(event.target.value)}/></label>
+            <label>Descripción de biblioteca <span>Opcional</span><textarea maxLength={1000} rows={2} value={libraryDescription} onChange={(event) => setLibraryDescription(event.target.value)}/></label>
+            <div><button type="submit">Guardar biblioteca</button><button type="button" onClick={() => setLibraryForm(null)}>Cancelar</button></div>
+          </form>}
+          <p className="cs-library-notice" role="status">{libraryNotice}</p>
+        </nav>
+        <div className="cs-list" aria-label={selectedLibraryId === 'all' ? 'Todos los símbolos' : selectedLibraryId === 'unclassified' ? 'Símbolos sin clasificar' : `Símbolos de ${selectedLibrary?.name ?? 'biblioteca'}`}>
+          {filtered.map((item) => { const rev = currentRevision(item); return <button key={item.id} className={item.id === record.id ? 'selected' : ''} onClick={() => { setSelectedId(item.id); setEditorVisualState('base') }}><SymbolThumbnail symbol={rev.symbol}/><span>{rev.name}<small>{rev.code} · {rev.domains.map((d) => labels[d]).join(', ')}</small></span><i>{rev.lifecycle === 'draft' ? 'BORRADOR' : rev.lifecycle}</i></button>})}
+          {filtered.length === 0 && <p className="cs-library-empty">{selectedLibraryId === 'all' ? 'No hay resultados para esta búsqueda.' : selectedLibraryId === 'unclassified' ? 'No hay símbolos sin clasificar.' : 'No hay símbolos asociados a esta biblioteca. Los componentes existentes permanecen en Todos los símbolos y Sin clasificar.'}</p>}
+        </div>
+        <div className="cs-library-footer">Los elementos genéricos no están aprobados para instalación.</div>
+      </aside>
       <SymbolVectorEditor key={`${revision.revisionId}:${editorVisualState}`} revision={revision} symbol={editorSymbol!} stateOptions={(revision.behavior.operationalModel?.positions ?? defaultOperationalModel(revision.behavior.states).positions).map((position) => ({ id: position.id, label: position.label }))} activeState={editorVisualState} onStateChange={setEditorVisualState} onOpenStates={() => setTab('Estados y posiciones')} readOnly={revision.revisionId !== record.currentRevisionId || revision.lifecycle !== 'draft' || ['reviewed', 'approved_for_library'].includes(revision.reviewWorkflow?.stage ?? 'draft')} onChange={(patch) => update((item) => editorVisualState === 'base' ? ({ ...item, symbol: patch.symbol, ports: patch.ports }) : ({ ...item, stateVariants: [...(item.stateVariants ?? []).filter((variant) => variant.stateId !== editorVisualState), { stateId: editorVisualState, symbol: patch.symbol }], ports: patch.ports }))} onImportSvg={(file) => { void importSvgGeometry(file) }} onConvertSelection={(graphic) => { const next = makeEmpty(uid('symbol-draft')); const sourceRevision = currentRevision(next); sourceRevision.symbol = { ...structuredClone(graphic), level: graphic.level ?? 3 }; sourceRevision.ports = []; next.revisions = [sourceRevision]; setCatalog((value) => ({ ...value, components: [next, ...value.components] })); setSelectedId(next.id); setEditorVisualState('base'); setTab('Identificación'); setDirty(true); setNotice('Selección convertida en borrador independiente; complete identificación, nivel y referencia antes de revisión.') }} />
       <aside className="cs-inspector"><div className="cs-inspector-heading"><span className="cs-kicker">FICHA TÉCNICA</span><strong>{revision.name}</strong><small>{revision.code} · v{revision.version}</small></div><nav className="cs-tabs">{tabs.map((item) => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item}</button>)}</nav><div className="cs-form">
 {tab === 'Validación' && <ReviewWorkflowPanel revision={revision} responsible={reviewerName} evidence={reviewEvidence} onResponsible={setReviewerName} onEvidence={setReviewEvidence} onTransition={transitionReview} />}

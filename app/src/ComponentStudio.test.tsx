@@ -2,12 +2,56 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import ComponentStudio from './ComponentStudio'
 import { CATALOG_STORAGE_KEY, currentRevision, localComponentRepository } from './component-catalog/catalog'
+import { LIBRARY_REGISTRY_STORAGE_KEY } from './component-catalog/libraries'
 import { COMPONENT_LAB_STORAGE_KEY } from './component-lab/lab'
 
 beforeEach(() => localStorage.clear())
 afterEach(() => { cleanup(); localStorage.clear() })
 
 describe('Estudio de Componentes', () => {
+  it('crea y renombra bibliotecas, conserva el ID y restaura catálogo y registro al reabrir', () => {
+    const { unmount } = render(<ComponentStudio onBack={() => undefined}/> )
+    expect(screen.getByText('12 componentes')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Todos los símbolos/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Sin clasificar/ }).textContent).toContain('12')
+    expect(screen.getByRole('button', { name: /Eléctrica/ })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '＋ Nueva biblioteca' }))
+    fireEvent.change(screen.getByLabelText('Nombre de biblioteca'), { target: { value: 'Biblioteca de Ensayo' } })
+    fireEvent.change(screen.getByLabelText(/Descripción de biblioteca/), { target: { value: 'Prueba de persistencia' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar biblioteca' }))
+
+    const initial = JSON.parse(localStorage.getItem(LIBRARY_REGISTRY_STORAGE_KEY)!) as { libraries: Array<{ id: string; name: string; description: string | null }> }
+    const created = initial.libraries.find((item) => item.name === 'Biblioteca de Ensayo')!
+    expect(created.description).toBe('Prueba de persistencia')
+    expect(screen.getByRole('button', { name: /Biblioteca de Ensayo/ })).toBeTruthy()
+    expect(screen.getByText(/No hay símbolos asociados/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Renombrar biblioteca' }))
+    expect(screen.getByText(`ID estable: ${created.id}`)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Nombre de biblioteca'), { target: { value: 'Ensayo Eléctrico' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar biblioteca' }))
+    const renamed = JSON.parse(localStorage.getItem(LIBRARY_REGISTRY_STORAGE_KEY)!) as { libraries: Array<{ id: string; name: string }> }
+    expect(renamed.libraries.find((item) => item.name === 'Ensayo Eléctrico')?.id).toBe(created.id)
+    expect(localStorage.getItem(CATALOG_STORAGE_KEY)).toBeNull()
+
+    unmount()
+    render(<ComponentStudio onBack={() => undefined}/> )
+    fireEvent.click(screen.getByRole('button', { name: /Todos los símbolos/ }))
+    expect(screen.getByRole('button', { name: /Ensayo Eléctrico/ })).toBeTruthy()
+    expect(document.querySelectorAll('.cs-list button')).toHaveLength(12)
+  })
+
+  it('no sobrescribe ni permite guardar sobre un registro de bibliotecas inválido', () => {
+    const raw = '{"schemaVersion":999,"userData":"keep"}'
+    localStorage.setItem(LIBRARY_REGISTRY_STORAGE_KEY, raw)
+    render(<ComponentStudio onBack={() => undefined}/> )
+
+    expect(screen.getByRole('status').textContent).toContain('no compatible')
+    expect((screen.getByRole('button', { name: '＋ Nueva biblioteca' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(localStorage.getItem(LIBRARY_REGISTRY_STORAGE_KEY)).toBe(raw)
+  })
+
   it('presenta el catálogo genérico y permite crear una definición en borrador', () => {
     render(<ComponentStudio onBack={() => undefined}/>)
     expect(screen.getByText('12 componentes')).toBeTruthy()
