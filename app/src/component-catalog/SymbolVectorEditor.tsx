@@ -170,6 +170,17 @@ export default function SymbolVectorEditor({ revision, symbol, stateOptions, act
     traceVectorInteraction({ phase: 'pointerdown', tool, target: target.tagName.toLowerCase(), shiftKey: event.shiftKey })
     if (internalGroupId && event.detail > 1) { setInternalGroupId(null); setSelected([`group:${internalGroupId}`]); event.preventDefault(); return }
     if (event.button === 1) { event.preventDefault(); gesture.current = { mode: 'pan', pointerId: event.pointerId, start: p, startClient: { x: event.clientX, y: event.clientY }, originalPan: pan }; capture(event); return }
+    // Drawing a line takes precedence over hit targets (ports, handles and transparent edge overlays).
+    // This lets a line start on existing geometry without selecting or moving it.
+    if (tool === 'line') {
+      event.preventDefault(); event.stopPropagation()
+      setSelected([]); setSelectedEdge(null); setSelectedVertex(null)
+      gesture.current = { mode: 'draw', pointerId: event.pointerId, start: p }
+      setPreview({ id: 'preview', type: 'line', points: [p.x, p.y, p.x, p.y] })
+      capture(event)
+      traceVectorInteraction({ phase: 'operation', tool, target: target.tagName.toLowerCase(), shiftKey: event.shiftKey, operation: 'start-line' })
+      return
+    }
     const portId = target.closest('[data-port-id]')?.getAttribute('data-port-id')
     if (portId) {
       event.preventDefault(); event.stopPropagation(); setSelected([`port:${portId}`]); gesture.current = { mode: 'port', pointerId: event.pointerId, start: p, id: portId, originalPorts: clone(displayPorts) }; capture(event); return
@@ -285,11 +296,11 @@ export default function SymbolVectorEditor({ revision, symbol, stateOptions, act
       save(symbol.primitives, [...revision.ports, terminal]); setSelected([`port:${nextId}`]); return
     }
     if (tool === 'polyline') { const next = [...(draftVertices ?? []), snap(p.x, grid), snap(p.y, grid)]; setDraftVertices(next); setPreview({ id: 'preview', type: 'polyline', points: next }); return }
-    if (tool === 'line' || tool === 'rect' || tool === 'square' || tool === 'circle' || tool === 'ellipse' || tool === 'triangle' || tool === 'polygon' || tool === 'bezier') {
+    if (tool === 'rect' || tool === 'square' || tool === 'circle' || tool === 'ellipse' || tool === 'triangle' || tool === 'polygon' || tool === 'bezier') {
       gesture.current = { mode: 'draw', pointerId: event.pointerId, start: p }; capture(event)
       if (tool === 'circle') { const diameter = shapeToolDefaults.circle.radius * 2; setPreview({ ...createDrawnShape('circle', p.x - shapeToolDefaults.circle.radius, p.y - shapeToolDefaults.circle.radius, p.x + shapeToolDefaults.circle.radius, p.y + shapeToolDefaults.circle.radius, p.x - shapeToolDefaults.circle.radius, p.y - shapeToolDefaults.circle.radius, diameter), stroke: shapeToolDefaults.circle.stroke }) }
       else if (tool === 'ellipse') { const { radiusX, radiusY } = shapeToolDefaults.ellipse; setPreview({ ...createDrawnShape('ellipse', p.x - radiusX, p.y - radiusY, p.x + radiusX, p.y + radiusY, p.x - radiusX, p.y - radiusY, radiusX * 2), stroke: shapeToolDefaults.ellipse.stroke }) }
-      else setPreview({ id: 'preview', type: tool === 'line' ? 'line' : 'polyline', points: [p.x, p.y, p.x, p.y] })
+      else setPreview({ id: 'preview', type: 'polyline', points: [p.x, p.y, p.x, p.y] })
     }
   }
   const move = (event: ReactPointerEvent<SVGSVGElement>) => {
@@ -313,7 +324,7 @@ export default function SymbolVectorEditor({ revision, symbol, stateOptions, act
         onChange({ symbol: { ...resized, groups: resized.groups?.map((item) => item.id === active.id ? { ...item, transform: { ...item.transform, x: group.transform.x, y: group.transform.y } } : item) }, ports: revision.ports })
       }
     } else if (active.mode === 'draw') {
-      const x = snap(active.start.x, grid), y = snap(active.start.y, grid), ex = snap(p.x, grid), ey = snap(p.y, grid)
+      const x = tool === 'line' ? active.start.x : snap(active.start.x, grid), y = tool === 'line' ? active.start.y : snap(active.start.y, grid), ex = tool === 'line' ? p.x : snap(p.x, grid), ey = tool === 'line' ? p.y : snap(p.y, grid)
       const width = ex - x, height = ey - y, left = Math.min(x, ex), top = Math.min(y, ey), side = Math.max(Math.abs(width), Math.abs(height))
       const shape = createDrawnShape(tool, x, y, ex, ey, left, top, side, polygonSides)
       if (tool === 'circle' || tool === 'ellipse') shape.stroke = shapeToolDefaults[tool].stroke
@@ -352,7 +363,7 @@ export default function SymbolVectorEditor({ revision, symbol, stateOptions, act
     if (!active || active.pointerId !== event.pointerId) return
     traceVectorInteraction({ phase: 'pointerup', tool, target: (event.target as Element).tagName.toLowerCase(), shiftKey: event.shiftKey, objectId: active.id, vertexIndex: active.mode === 'resize' && active.original?.type === 'polyline' ? active.handle : undefined, operation: active.mode })
     gesture.current = null
-    if (active.mode === 'draw' && preview) { const points = preview.points.map((value) => Math.round(value * 100) / 100), bounds = shapeBounds(preview); if (points.length < (preview.type === 'circle' ? 3 : 4) || Math.max(...points.map(Math.abs)) < 2 || (preview.type === 'circle' && (bounds.width < 1 || bounds.height < 1))) { setPreview(null); return }; const shape = { ...preview, id: `shape-${crypto.randomUUID()}`, points }; save([...symbol.primitives, shape]); setSelected([shape.id]); if (tool === 'polygon') setTool('select') }
+    if (active.mode === 'draw' && preview) { const finalPreview = tool === 'line' ? { ...preview, points: [active.start.x, active.start.y, point(event).x, point(event).y] } : preview; const points = finalPreview.points.map((value) => Math.round(value * 100) / 100), bounds = shapeBounds(finalPreview); if (points.length < (finalPreview.type === 'circle' ? 3 : 4) || (finalPreview.type === 'line' ? Math.hypot(points[2]! - points[0]!, points[3]! - points[1]!) < 0.01 : Math.max(...points.map(Math.abs)) < 2) || (finalPreview.type === 'circle' && (bounds.width < 1 || bounds.height < 1))) { setPreview(null); return }; const shape = { ...finalPreview, id: `shape-${crypto.randomUUID()}`, points }; save([...symbol.primitives, shape]); setSelected([shape.id]); if (tool === 'polygon') setTool('select') }
     else if (active.mode === 'resize' && active.original?.type === 'polyline') {
       const endPoint = point(event), moved = Math.hypot(endPoint.x - active.start.x, endPoint.y - active.start.y) > 0.001
       if (active.pendingSymbol || moved) {

@@ -49,6 +49,50 @@ describe('editor vectorial interactivo', () => {
     expect(svg.querySelector('line[data-shape-id]')?.getAttribute('x1')).toBe('25')
   })
 
+  it('inicia una línea desde un vértice de polígono sin seleccionar ni deformar el polígono', () => {
+    const { svg, gesture } = mountEditor()
+    fireEvent.click(screen.getByRole('button', { name: 'Polígono regular' }))
+    gesture(svg, [80, 80], [160, 160])
+    const polygon = svg.querySelector('polygon[data-shape-id]')!
+    const originalPoints = polygon.getAttribute('points')
+    const vertex = polygon.getAttribute('points')!.split(' ')[1]!.split(',').map(Number)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Línea' }))
+    fireEvent.pointerDown(polygon, { pointerId: 701, button: 0, clientX: vertex[0]! * 4, clientY: vertex[1]! * 4 })
+    fireEvent.pointerMove(svg, { pointerId: 701, buttons: 1, clientX: vertex[0]! * 4 + 17, clientY: vertex[1]! * 4 - 11 })
+    fireEvent.pointerUp(svg, { pointerId: 701, button: 0, clientX: vertex[0]! * 4 + 17, clientY: vertex[1]! * 4 - 11 })
+
+    const line = svg.querySelector('line[data-shape-id]:not([data-primitive-edge])')!
+    expect(Number(line.getAttribute('x1'))).toBeCloseTo(vertex[0]!)
+    expect(Number(line.getAttribute('y1'))).toBeCloseTo(vertex[1]!)
+    expect(Number(line.getAttribute('x2'))).toBeCloseTo(vertex[0]! + 4.25)
+    expect(Number(line.getAttribute('y2'))).toBeCloseTo(vertex[1]! - 2.75)
+    expect(svg.querySelector('polygon[data-shape-id]')?.getAttribute('points')).toBe(originalPoints)
+  })
+
+  it('inicia una línea desde el overlay transparente de un segmento y mantiene coordenadas libres', () => {
+    const { svg, gesture } = mountEditor()
+    fireEvent.click(screen.getByRole('button', { name: 'Polígono regular' }))
+    gesture(svg, [80, 80], [160, 160])
+    const polygon = svg.querySelector('polygon[data-shape-id]')!
+    const originalPoints = polygon.getAttribute('points')
+    const edge = svg.querySelector('[data-primitive-edge="0"]')!
+    const startX = (Number(edge.getAttribute('x1')) + Number(edge.getAttribute('x2'))) / 2
+    const startY = (Number(edge.getAttribute('y1')) + Number(edge.getAttribute('y2'))) / 2
+
+    fireEvent.click(screen.getByRole('button', { name: 'Línea' }))
+    fireEvent.pointerDown(edge, { pointerId: 702, button: 0, clientX: startX * 4, clientY: startY * 4 })
+    fireEvent.pointerMove(svg, { pointerId: 702, buttons: 1, clientX: startX * 4 + 19, clientY: startY * 4 + 13 })
+    fireEvent.pointerUp(svg, { pointerId: 702, button: 0, clientX: startX * 4 + 19, clientY: startY * 4 + 13 })
+
+    const line = svg.querySelector('line[data-shape-id]:not([data-primitive-edge])')!
+    expect(Number(line.getAttribute('x1'))).toBeCloseTo(startX)
+    expect(Number(line.getAttribute('y1'))).toBeCloseTo(startY)
+    expect(Number(line.getAttribute('x2'))).toBeCloseTo(startX + 4.75)
+    expect(Number(line.getAttribute('y2'))).toBeCloseTo(startY + 3.25)
+    expect(svg.querySelector('polygon[data-shape-id]')?.getAttribute('points')).toBe(originalPoints)
+  })
+
   it('edita una variante por estado sin modificar la geometría base', () => {
     const { svg } = mountEditor()
     fireEvent.click(screen.getByRole('button', { name: 'Línea' }))
