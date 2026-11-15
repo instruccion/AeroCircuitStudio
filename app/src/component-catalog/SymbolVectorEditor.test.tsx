@@ -2,17 +2,17 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_CATALOG, currentRevision } from './catalog'
-import type { ComponentRevision } from './types'
+import type { ComponentPort, ComponentRevision, SymbolDefinition } from './types'
 import SymbolVectorEditor from './SymbolVectorEditor'
 import { writeVectorClipboard } from './vector-clipboard'
 import { boundsIntersect, svgPathBounds } from './vector-geometry'
 
-function mountEditor(path = '', recordId = 'resistor') {
+function mountEditor(path = '', recordId = 'resistor', onPatch?: (patch: { symbol: SymbolDefinition; ports: ComponentPort[] }) => void) {
   const original = currentRevision(DEFAULT_CATALOG.components.find((item) => item.id === recordId)!)
   function Harness() {
     const [revision, setRevision] = useState<ComponentRevision>({ ...structuredClone(original), symbol: { ...structuredClone(original.symbol), path, pathSubpaths: undefined, groups: [], primitives: [] }, ports: [], behavior: { ...original.behavior, states: ['closed'] } })
     const [activeState, setActiveState] = useState('base')
-    return <SymbolVectorEditor revision={revision} symbol={activeState === 'base' ? revision.symbol : revision.stateVariants?.find((item) => item.stateId === activeState)?.symbol ?? { ...revision.symbol, path: '', primitives: [] }} stateOptions={revision.behavior.states} activeState={activeState} onStateChange={setActiveState} onOpenStates={() => undefined} readOnly={false} onImportSvg={() => undefined} onConvertSelection={() => undefined} onChange={(patch) => setRevision((value) => activeState === 'base' ? ({ ...value, symbol: patch.symbol, ports: patch.ports }) : ({ ...value, stateVariants: [...(value.stateVariants ?? []).filter((item) => item.stateId !== activeState), { stateId: activeState, symbol: patch.symbol }], ports: patch.ports }))} />
+    return <SymbolVectorEditor revision={revision} symbol={activeState === 'base' ? revision.symbol : revision.stateVariants?.find((item) => item.stateId === activeState)?.symbol ?? { ...revision.symbol, path: '', primitives: [] }} stateOptions={revision.behavior.states} activeState={activeState} onStateChange={setActiveState} onOpenStates={() => undefined} readOnly={false} onImportSvg={() => undefined} onConvertSelection={() => undefined} onChange={(patch) => { onPatch?.(patch); setRevision((value) => activeState === 'base' ? ({ ...value, symbol: patch.symbol, ports: patch.ports }) : ({ ...value, stateVariants: [...(value.stateVariants ?? []).filter((item) => item.stateId !== activeState), { stateId: activeState, symbol: patch.symbol }], ports: patch.ports })) }} />
   }
   const view = render(<Harness />)
   const svg = view.container.querySelector('svg.cs-vector-canvas')!
@@ -85,16 +85,89 @@ describe('editor vectorial interactivo', () => {
     expect(port.querySelector('circle')?.getAttribute('cx')).toBe('30')
   })
 
+  it('alterna el inspector entre configuración de círculo/elipse y propiedades independientes de cada objeto', () => {
+    const { svg } = mountEditor()
+    const placeAt = (x: number, y: number, pointerId: number) => {
+      fireEvent.pointerDown(svg, { pointerId, button: 0, clientX: x, clientY: y })
+      fireEvent.pointerUp(svg, { pointerId, button: 0, clientX: x, clientY: y })
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Círculo' }))
+    expect(screen.getByText('Configuración de herramienta')).toBeTruthy()
+    expect(screen.getByLabelText('Radio inicial del círculo')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Radio inicial del círculo'), { target: { value: '15' } })
+    fireEvent.change(screen.getByLabelText('Trazo inicial del círculo'), { target: { value: '#ff0000' } })
+    fireEvent.change(screen.getByLabelText('Relleno inicial del círculo'), { target: { value: '#00ff00' } })
+    placeAt(100, 100, 41)
+
+    const circle = svg.querySelector('circle[data-shape-id]')!
+    const circleId = circle.getAttribute('data-shape-id')
+    expect(circle.getAttribute('r')).toBe('15')
+    expect(circle.getAttribute('stroke')).toBe('#ff0000')
+    expect(circle.getAttribute('fill')).toBe('#00ff00')
+    fireEvent.click(screen.getByRole('button', { name: 'Seleccionar / mover' }))
+    fireEvent.pointerDown(circle, { pointerId: 43, button: 0, clientX: 100, clientY: 100 })
+    fireEvent.pointerUp(svg, { pointerId: 43, button: 0, clientX: 100, clientY: 100 })
+    expect(screen.getByText('Propiedades del objeto')).toBeTruthy()
+    expect(screen.getByLabelText('Diámetro de figura')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Diámetro de figura'), { target: { value: '40' } })
+    expect(Number(svg.querySelector('circle[data-shape-id]')?.getAttribute('r'))).toBe(20)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Elipse / Óvalo' }))
+    expect(screen.getByText('Configuración de herramienta')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Radio X inicial de la elipse'), { target: { value: '10' } })
+    fireEvent.change(screen.getByLabelText('Radio Y inicial de la elipse'), { target: { value: '6' } })
+    placeAt(180, 150, 42)
+
+    let ellipse = svg.querySelector('ellipse[data-shape-id]')!
+    expect(ellipse.getAttribute('rx')).toBe('10')
+    expect(ellipse.getAttribute('ry')).toBe('6')
+    expect(screen.getByLabelText('Radio X')).toBeTruthy()
+    expect(screen.getByLabelText('Radio Y')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Ancho de figura'), { target: { value: '30' } })
+    fireEvent.change(screen.getByLabelText('Alto de figura'), { target: { value: '18' } })
+    ellipse = svg.querySelector('ellipse[data-shape-id]')!
+    expect(ellipse.getAttribute('rx')).toBe('15')
+    expect(ellipse.getAttribute('ry')).toBe('9')
+    expect(Number(svg.querySelector(`circle[data-shape-id="${circleId}"]`)?.getAttribute('r'))).toBe(20)
+
+    fireEvent.keyDown(svg, { key: 'z', ctrlKey: true })
+    expect(Number(svg.querySelector('ellipse[data-shape-id]')?.getAttribute('ry'))).toBe(6)
+    fireEvent.keyDown(svg, { key: 'y', ctrlKey: true })
+    expect(Number(svg.querySelector('ellipse[data-shape-id]')?.getAttribute('ry'))).toBe(9)
+    fireEvent.change(screen.getByLabelText('Alto de figura'), { target: { value: '30' } })
+    expect(svg.querySelector(`circle[data-shape-id="${ellipse.getAttribute('data-shape-id')}"]`)?.getAttribute('r')).toBe('15')
+    fireEvent.change(screen.getByLabelText('Alto de figura'), { target: { value: '18' } })
+    expect(svg.querySelector(`ellipse[data-shape-id="${ellipse.getAttribute('data-shape-id')}"]`)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Elipse / Óvalo' }))
+    expect(screen.getByText('Configuración de herramienta')).toBeTruthy()
+    expect(Number(svg.querySelector(`circle[data-shape-id="${circleId}"]`)?.getAttribute('r'))).toBe(20)
+  })
+
   it('dibuja un rectángulo por arrastre y permite duplicarlo y eliminar la copia', () => {
     const { svg, gesture } = mountEditor()
     fireEvent.click(screen.getByRole('button', { name: 'Rectángulo' }))
     gesture(svg, [40, 40], [120, 120])
     expect(svg.querySelector('rect[data-shape-id]')).toBeTruthy()
     expect(svg.querySelector('rect[data-shape-id]')?.getAttribute('width')).toBe('20')
-    fireEvent.click(screen.getByRole('button', { name: 'Duplicar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Más acciones' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Duplicar' }))
     expect(svg.querySelectorAll('rect[data-shape-id]:not([data-handle])')).toHaveLength(2)
     fireEvent.click(within(screen.getByRole('toolbar', { name: 'Acciones del editor' })).getByRole('button', { name: 'Eliminar' }))
     expect(svg.querySelectorAll('rect[data-shape-id]:not([data-handle])')).toHaveLength(1)
+  })
+
+  it('abre Más acciones en portal y ejecuta el ajuste de cuadrícula sin cerrar el menú', () => {
+    mountEditor()
+    fireEvent.click(screen.getByRole('button', { name: 'Más acciones' }))
+    const menu = screen.getByRole('menu', { name: 'Más acciones' })
+    expect(menu.parentElement).toBe(document.body)
+    expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(8)
+    const gridToggle = screen.getByRole('menuitemcheckbox', { name: /Ajuste a cuadrícula/ })
+    expect(gridToggle.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(gridToggle)
+    expect(screen.getByRole('menuitemcheckbox', { name: /Ajuste a cuadrícula/ }).getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByRole('menu', { name: 'Más acciones' })).toBe(menu)
   })
 
   it('expone subtrazados editables y conserva el atributo d original al mover uno', () => {
@@ -153,7 +226,8 @@ describe('editor vectorial interactivo', () => {
     fireEvent.keyDown(svg, { key: 'a', ctrlKey: true })
     fireEvent.keyDown(svg, { key: 'c', ctrlKey: true })
     fireEvent.change(screen.getByLabelText('Estado visual de edición'), { target: { value: 'closed' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Pegar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Más acciones' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Pegar' }))
     let pasted = document.querySelector('.cs-vector-canvas [data-path-subpath]')!
     expect(pasted.getAttribute('d')).toBe('M 10 10 L 30 10')
     expect(pasted.getAttribute('data-path-subpath')).not.toBe(originalId)
@@ -193,11 +267,13 @@ describe('editor vectorial interactivo', () => {
     fireEvent.keyDown(svg, { key: 'g', ctrlKey: true })
     expect(svg.querySelectorAll('[data-group-id]')).toHaveLength(2)
     expect(screen.getByText(/Grupo · Grupo 1/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Duplicar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Más acciones' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Duplicar' }))
     expect(svg.querySelectorAll('[data-group-id]')).toHaveLength(4)
     expect(svg.querySelectorAll('line[data-shape-id]')).toHaveLength(2)
     expect(svg.querySelectorAll('circle[data-shape-id]')).toHaveLength(2)
-    expect(screen.getByRole('button', { name: 'Desagrupar' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Más acciones' }))
+    expect(screen.getByRole('menuitem', { name: 'Desagrupar' })).toBeTruthy()
   })
 
   it('dibuja cuadrado y triángulo, convierte y deforma una ruta con vértices, aplica relleno y elimina un lado', () => {
@@ -216,12 +292,208 @@ describe('editor vectorial interactivo', () => {
     fireEvent.change(screen.getByLabelText('Color de relleno'), { target: { value: '#00ff00' } })
     expect(polygon.getAttribute('fill')).toBe('#00ff00')
     const edge = svg.querySelector('[data-primitive-edge="0"]')!
-    fireEvent.pointerDown(edge, { pointerId: 60, button: 0, clientX: 50, clientY: 40 })
+    fireEvent.pointerDown(edge, { pointerId: 60, button: 0, shiftKey: true, clientX: 50, clientY: 40 })
     fireEvent.pointerUp(svg, { pointerId: 60, clientX: 50, clientY: 40 })
     fireEvent.click(screen.getByRole('button', { name: 'Eliminar lado seleccionado' }))
     const openRoute = svg.querySelector('polyline[data-shape-id]')!
     expect(openRoute).toBeTruthy()
     expect(openRoute.getAttribute('points')!.split(' ')).toHaveLength(4)
+  })
+
+  it('edita los cuatro vértices de un polígono regular y agrega/elimina vértices con coordenadas y round-trip JSON', () => {
+    let savedSymbol: SymbolDefinition | null = null
+    const { svg, gesture } = mountEditor('', 'resistor', (patch) => { savedSymbol = structuredClone(patch.symbol) })
+    fireEvent.change(screen.getByLabelText('Lados del polígono'), { target: { value: '4' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Polígono regular' }))
+    gesture(svg, [80, 80], [160, 160])
+    const polygon = svg.querySelector('polygon[data-shape-id]')!
+    const stableId = polygon.getAttribute('data-shape-id')!
+    fireEvent.click(screen.getByRole('button', { name: 'Editar vértices' }))
+    fireEvent.click(screen.getByLabelText('Ajustar a cuadrícula'))
+    expect(svg.querySelectorAll('[data-vertex-index]')).toHaveLength(4)
+
+    const readVertices = () => (svg.querySelector(`polygon[data-shape-id="${stableId}"]`) ?? svg.querySelector(`polyline[data-shape-id="${stableId}"]`))!.getAttribute('points')!.split(' ').map((point) => point.split(',').map(Number))
+    for (let index = 0; index < 4; index += 1) {
+      const before = readVertices()
+      const handle = svg.querySelector(`[data-shape-id="${stableId}"][data-vertex-index="${index}"]`)!
+      const start: [number, number] = [(Number(handle.getAttribute('x')) + 1.8) * 4, (Number(handle.getAttribute('y')) + 1.8) * 4]
+      gesture(handle, start, [start[0] + 8, start[1] + 4], 80 + index)
+      const after = readVertices()
+      expect(after[index]).not.toEqual(before[index])
+      for (let other = 0; other < 4; other += 1) if (other !== index) expect(after[other]).toEqual(before[other])
+      expect(screen.getByLabelText('Coordenada X del vértice')).toBeTruthy()
+      expect(screen.getByLabelText('Coordenada Y del vértice')).toBeTruthy()
+    }
+
+    const route = svg.querySelector(`polygon[data-shape-id="${stableId}"]`)!
+    expect(route).toBeTruthy()
+    expect(screen.queryByLabelText('Número de lados')).toBeNull()
+    const xInput = screen.getByLabelText('Coordenada X del vértice') as HTMLInputElement
+    const previousX = Number(xInput.value)
+    fireEvent.change(xInput, { target: { value: String(previousX + 0.25) } })
+    expect(Number((screen.getByLabelText('Coordenada X del vértice') as HTMLInputElement).value)).toBeCloseTo(previousX + 0.25)
+
+    const edge = svg.querySelector(`[data-shape-id="${stableId}"][data-primitive-edge="0"]`)!
+    const edgeX = (Number(edge.getAttribute('x1')) + Number(edge.getAttribute('x2'))) * 2
+    const edgeY = (Number(edge.getAttribute('y1')) + Number(edge.getAttribute('y2'))) * 2
+    fireEvent.pointerDown(edge, { pointerId: 91, button: 0, shiftKey: true, clientX: edgeX, clientY: edgeY })
+    fireEvent.pointerUp(svg, { pointerId: 91, button: 0, clientX: edgeX, clientY: edgeY })
+    fireEvent.click(screen.getByRole('button', { name: 'Agregar vértice en lado' }))
+    expect(svg.querySelectorAll('[data-vertex-index]')).toHaveLength(5)
+    expect(screen.queryByLabelText('Número de lados')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Eliminar vértice' }))
+    expect(svg.querySelectorAll('[data-vertex-index]')).toHaveLength(4)
+    expect(savedSymbol).not.toBeNull()
+    const roundTrip = JSON.parse(JSON.stringify(savedSymbol)) as SymbolDefinition
+    expect(roundTrip.primitives[0]?.id).toBe(stableId)
+    expect(roundTrip.primitives[0]?.points).toEqual(readVertices().flat())
+  })
+
+  it('selecciona solo un lado con Mayús, lo abre conservando ID, admite nuevos cortes y exporta SVG editable con undo/redo', async () => {
+    let savedSymbol: SymbolDefinition | null = null
+    const { svg, gesture } = mountEditor('', 'resistor', (patch) => { savedSymbol = structuredClone(patch.symbol) })
+    fireEvent.change(screen.getByLabelText('Lados del polígono'), { target: { value: '4' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Polígono regular' }))
+    gesture(svg, [80, 80], [160, 160])
+    const regularPolygon = svg.querySelector('polygon[data-shape-id]')
+    if (!regularPolygon) throw new Error('No se creó el polígono de prueba')
+    const id = regularPolygon.getAttribute('data-shape-id')!
+    const edge = svg.querySelector(`[data-shape-id="${id}"][data-primitive-edge="0"]`)!
+    const clientX = (Number(edge.getAttribute('x1')) + Number(edge.getAttribute('x2'))) * 2
+    const clientY = (Number(edge.getAttribute('y1')) + Number(edge.getAttribute('y2'))) * 2
+    fireEvent.pointerDown(edge, { pointerId: 90, button: 0, clientX, clientY })
+    fireEvent.pointerUp(svg, { pointerId: 90, button: 0, clientX, clientY })
+    expect(screen.getByText('Propiedades del objeto')).toBeTruthy()
+    expect(screen.queryByText('Propiedades del segmento')).toBeNull()
+    fireEvent.pointerDown(edge, { pointerId: 92, button: 0, shiftKey: true, clientX, clientY })
+    fireEvent.pointerUp(svg, { pointerId: 92, button: 0, clientX, clientY })
+    expect(screen.getByText('Propiedades del segmento')).toBeTruthy()
+    expect(screen.getByText(/Longitud:/)).toBeTruthy()
+    fireEvent.keyDown(svg, { key: 'Delete' })
+    let openRoute = svg.querySelector(`polyline[data-shape-id="${id}"]`)
+    expect(openRoute).toBeTruthy()
+    expect(openRoute?.getAttribute('points')?.split(' ')).toHaveLength(4)
+    expect(openRoute?.getAttribute('fill')).toBe('none')
+    expect(screen.queryByLabelText('Número de lados')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Deshacer' }))
+    expect(svg.querySelector(`polygon[data-shape-id="${id}"]`)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Rehacer' }))
+    openRoute = svg.querySelector(`polyline[data-shape-id="${id}"]`)
+    expect(openRoute).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar contorno' }))
+    expect(svg.querySelector(`polygon[data-shape-id="${id}"]`)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Deshacer' }))
+    expect(svg.querySelector(`polyline[data-shape-id="${id}"]`)).toBeTruthy()
+    const secondEdge = svg.querySelector(`[data-shape-id="${id}"][data-primitive-edge="1"]`)!
+    const secondX = (Number(secondEdge.getAttribute('x1')) + Number(secondEdge.getAttribute('x2'))) * 2
+    const secondY = (Number(secondEdge.getAttribute('y1')) + Number(secondEdge.getAttribute('y2'))) * 2
+    fireEvent.pointerDown(secondEdge, { pointerId: 93, button: 0, shiftKey: true, clientX: secondX, clientY: secondY })
+    fireEvent.pointerUp(svg, { pointerId: 93, button: 0, clientX: secondX, clientY: secondY })
+    fireEvent.click(screen.getByRole('button', { name: 'Eliminar lado seleccionado' }))
+    expect(svg.querySelectorAll('polyline[data-shape-id]')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Deshacer' }))
+    expect(svg.querySelectorAll('polyline[data-shape-id]')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Rehacer' }))
+    expect(svg.querySelectorAll('polyline[data-shape-id]')).toHaveLength(2)
+
+    const originalCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL')
+    const originalRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL')
+    const createObjectURL = vi.fn((_blob: Blob) => 'blob:polygon-free-path')
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createObjectURL })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Exportar SVG' }))
+      const blob = createObjectURL.mock.calls[0]![0]
+      const source = await new Promise<string>((resolve) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.readAsText(blob) })
+      expect(source).toContain('<polyline')
+      expect(source).not.toContain('<polygon')
+      expect(source).not.toContain('data-primitive-edge')
+    } finally {
+      if (originalCreate) Object.defineProperty(URL, 'createObjectURL', originalCreate); else Reflect.deleteProperty(URL, 'createObjectURL')
+      if (originalRevoke) Object.defineProperty(URL, 'revokeObjectURL', originalRevoke); else Reflect.deleteProperty(URL, 'revokeObjectURL')
+      click.mockRestore()
+    }
+    expect(savedSymbol).not.toBeNull()
+    const roundTrip = JSON.parse(JSON.stringify(savedSymbol)) as SymbolDefinition
+    expect(roundTrip.primitives).toHaveLength(2)
+    expect(roundTrip.primitives.every((primitive) => primitive.type === 'polyline' && !primitive.closed)).toBe(true)
+  })
+
+  it('resuelve interacción desde coordenadas del lienzo con pointerdown/move/up, selección de vértice y segmento', () => {
+    const trace: Array<Record<string, unknown>> = []
+    const onTrace = (event: Event) => trace.push((event as CustomEvent<Record<string, unknown>>).detail)
+    window.addEventListener('aerocircuit:vector-interaction', onTrace)
+    try {
+      const { svg, gesture } = mountEditor()
+      fireEvent.change(screen.getByLabelText('Lados del polígono'), { target: { value: '4' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Polígono regular' }))
+      gesture(svg, [80, 80], [160, 160])
+      const regular = svg.querySelector('polygon[data-shape-id]')!
+      const id = regular.getAttribute('data-shape-id')!
+      fireEvent.click(screen.getByLabelText('Ajustar a cuadrícula'))
+      const originalObjectPoints = regular.getAttribute('points')!.split(' ').map((point) => point.split(',').map(Number))
+      const firstEdge = svg.querySelector(`[data-shape-id="${id}"][data-primitive-edge="0"]`)!
+      const objectStartX = (Number(firstEdge.getAttribute('x1')) + Number(firstEdge.getAttribute('x2'))) * 2
+      const objectStartY = (Number(firstEdge.getAttribute('y1')) + Number(firstEdge.getAttribute('y2'))) * 2
+      fireEvent.pointerDown(firstEdge, { pointerId: 199, button: 0, clientX: objectStartX, clientY: objectStartY })
+      expect(svg.getAttribute('data-selection-kind')).toBe('object')
+      fireEvent.pointerMove(svg, { pointerId: 199, buttons: 1, clientX: objectStartX + 8, clientY: objectStartY })
+      fireEvent.pointerUp(svg, { pointerId: 199, button: 0, clientX: objectStartX + 8, clientY: objectStartY })
+      const movedObjectPoints = svg.querySelector(`polygon[data-shape-id="${id}"]`)!.getAttribute('points')!.split(' ').map((point) => point.split(',').map(Number))
+      movedObjectPoints.forEach((point, index) => { expect(point[0]).toBeCloseTo(originalObjectPoints[index]![0]! + 2); expect(point[1]).toBeCloseTo(originalObjectPoints[index]![1]!) })
+      fireEvent.click(screen.getByRole('button', { name: 'Editar vértices' }))
+      expect(svg.querySelectorAll('[data-vertex-index]')).toHaveLength(4)
+      expect(svg.querySelectorAll('[data-vertex-marker]')).toHaveLength(4)
+
+      const vertices = () => (svg.querySelector(`polygon[data-shape-id="${id}"]`) ?? svg.querySelector(`polyline[data-shape-id="${id}"]`))!.getAttribute('points')!.split(' ').map((point) => point.split(',').map(Number))
+      for (let index = 0; index < 4; index += 1) {
+        const before = vertices()
+        const [x, y] = before[index]!
+        const clientX = x * 4, clientY = y * 4
+        fireEvent.pointerDown(svg, { pointerId: 200 + index, button: 0, clientX, clientY })
+        expect(svg.getAttribute('data-selection-kind')).toBe('vertex')
+        expect(svg.getAttribute('data-selected-vertex-index')).toBe(String(index))
+        fireEvent.pointerMove(svg, { pointerId: 200 + index, buttons: 1, clientX: clientX + 9, clientY: clientY + 7 })
+        fireEvent.pointerUp(svg, { pointerId: 200 + index, button: 0, clientX: clientX + 9, clientY: clientY + 7 })
+        const after = vertices()
+        expect(after[index]).not.toEqual(before[index])
+        for (let other = 0; other < 4; other += 1) if (other !== index) expect(after[other]).toEqual(before[other])
+        expect(screen.getByLabelText('Coordenada X del vértice')).toBeTruthy()
+        expect(screen.getByLabelText('Coordenada Y del vértice')).toBeTruthy()
+      }
+
+      const polygon = svg.querySelector(`polygon[data-shape-id="${id}"]`)!
+      const points = vertices()
+      const start = points[0]!, end = points[1]!
+      const edgeX = (start[0]! + end[0]!) / 2 * 4, edgeY = (start[1]! + end[1]!) / 2 * 4
+      const viewBoxBefore = svg.getAttribute('viewBox')
+      fireEvent.pointerDown(svg, { pointerId: 230, button: 0, shiftKey: true, clientX: edgeX, clientY: edgeY })
+      fireEvent.pointerUp(svg, { pointerId: 230, button: 0, shiftKey: true, clientX: edgeX, clientY: edgeY })
+      expect(svg.getAttribute('data-selection-kind')).toBe('segment')
+      expect(svg.getAttribute('data-selected-object-id')).toBe(id)
+      expect(svg.getAttribute('data-selected-segment-index')).toBe('0')
+      expect(screen.getByText('Propiedades del segmento')).toBeTruthy()
+      expect(svg.getAttribute('viewBox')).toBe(viewBoxBefore)
+      fireEvent.keyDown(svg, { key: 'Delete' })
+      const openRoute = svg.querySelector(`polyline[data-shape-id="${id}"]`)
+      expect(openRoute).toBeTruthy()
+      expect(openRoute?.getAttribute('fill')).toBe('none')
+      expect(openRoute?.getAttribute('points')?.split(' ')).toHaveLength(4)
+      expect(trace.some((entry) => entry.phase === 'pointerdown' && entry.target === 'svg' && entry.shiftKey === true)).toBe(true)
+      expect(trace.some((entry) => entry.phase === 'selection' && entry.operation === 'select-vertex' && entry.vertexIndex === 0)).toBe(true)
+      expect(trace.some((entry) => entry.phase === 'pointermove' && entry.operation === 'move-vertex')).toBe(true)
+      expect(trace.some((entry) => entry.phase === 'selection' && entry.operation === 'select-segment' && entry.segmentIndex === 0)).toBe(true)
+      expect(trace.some((entry) => entry.phase === 'operation' && entry.operation === 'commit-vertex-position')).toBe(true)
+      fireEvent.click(screen.getByRole('button', { name: 'Deshacer' }))
+      expect(svg.querySelector(`polygon[data-shape-id="${id}"]`)).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Rehacer' }))
+      expect(svg.querySelector(`polyline[data-shape-id="${id}"]`)).toBeTruthy()
+      expect(polygon.getAttribute('data-shape-id')).toBe(id)
+    } finally {
+      window.removeEventListener('aerocircuit:vector-interaction', onTrace)
+    }
   })
 
   it('crea un polígono rellenable y una curva Bézier editable como primitiva vectorial persistible', () => {
@@ -384,25 +656,26 @@ describe('editor vectorial interactivo', () => {
 
     fireEvent.keyDown(svg, { key: 'a', ctrlKey: true })
     fireEvent.keyDown(svg, { key: 'g', ctrlKey: true })
-    expect(screen.getByRole('button', { name: 'Desagrupar' })).toBeTruthy()
-    expect((screen.getByRole('button', { name: 'Desagrupar' }) as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Más acciones' }))
+    expect(screen.getByRole('menuitem', { name: 'Desagrupar' })).toBeTruthy()
+    expect((screen.getByRole('menuitem', { name: 'Desagrupar' }) as HTMLButtonElement).disabled).toBe(false)
     paths = [...svg.querySelectorAll('[data-path-subpath]')]
     expect(paths).toHaveLength(6)
     gesture(paths[0]!, [80, 160], [100, 180], 33)
-    expect((screen.getByRole('button', { name: 'Desagrupar' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('menuitem', { name: 'Desagrupar' }) as HTMLButtonElement).disabled).toBe(false)
     expect([...svg.querySelectorAll('[data-group-id]')].some((item) => item.getAttribute('transform')?.includes('translate(5 5)'))).toBe(true)
 
     const width = Number((screen.getByLabelText('Ancho del grupo') as HTMLInputElement).value)
     fireEvent.change(screen.getByLabelText('Ancho del grupo'), { target: { value: String(width / 2) } })
-    expect((screen.getByRole('button', { name: 'Desagrupar' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('menuitem', { name: 'Desagrupar' }) as HTMLButtonElement).disabled).toBe(false)
     expect([...svg.querySelectorAll('[data-group-id]')].some((item) => item.getAttribute('transform')?.includes('scale(0.5 0.5)'))).toBe(true)
     fireEvent.change(screen.getByLabelText('Color de línea'), { target: { value: '#0000ff' } })
-    expect((screen.getByRole('button', { name: 'Desagrupar' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('menuitem', { name: 'Desagrupar' }) as HTMLButtonElement).disabled).toBe(false)
     expect([...svg.querySelectorAll('[data-group-id]')].some((item) => item.getAttribute('transform')?.includes('scale(0.5 0.5)'))).toBe(true)
     expect([...svg.querySelectorAll('[data-path-subpath]')].every((item) => item.getAttribute('stroke') === '#0000ff' && item.getAttribute('stroke-width') === '3')).toBe(true)
 
-    expect((screen.getByRole('button', { name: 'Desagrupar' }) as HTMLButtonElement).disabled).toBe(false)
-    fireEvent.click(screen.getByRole('button', { name: 'Desagrupar' }))
+    expect((screen.getByRole('menuitem', { name: 'Desagrupar' }) as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Desagrupar' }))
     expect(svg.querySelectorAll('[data-path-subpath]')).toHaveLength(6)
     expect(svg.querySelectorAll('[data-group-id]')).toHaveLength(0)
     gesture(svg, [0, 0], [0, 0], 35)

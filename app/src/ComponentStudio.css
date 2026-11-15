@@ -7,6 +7,17 @@
 .cs-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}.cs-tabs button:nth-child(5){color:#117b80;font-weight:700}.cs-tabs button.active:nth-child(5){background:#eaf5f4;border-radius:3px}.cs-state-cards>button{cursor:pointer}.cs-position-card>button{cursor:pointer;color:#9b5148}.cs-transition-row{gap:5px}.lab-transition-steps{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:5px 10px;border:1px solid #d6e3e7;border-radius:4px;background:#f9fbfc}.lab-transition-steps>span{font-size:10px;color:#637984}.lab-transition-steps button{padding:5px 8px;border:1px solid #d0dee2;border-radius:3px;background:#fff;color:#34505e;font-size:10px}.lab-transition-steps button[aria-pressed=true]{border-color:#17868a;background:#e8f4f3;color:#08777d;font-weight:700}
 .cs-state-design-link{border:1px solid #b6d5d7;border-radius:4px;background:#edf7f6;color:#08777d;padding:6px 8px;font-size:10px;font-weight:700;cursor:pointer}.cs-state-design-link:hover{background:#dff0ef}
 
+/* El portal sale del toolbar con overflow y del stacking context del lienzo. */
+.cs-actions-trigger{white-space:nowrap;flex:none}
+.cs-actions-popup{position:fixed;z-index:30;display:flex;flex-direction:column;gap:3px;width:288px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;overscroll-behavior:contain;padding:7px;background:#fff;border:1px solid #cbd8dd;border-radius:6px;box-shadow:0 8px 24px #20384535;color:#294553}
+.cs-actions-popup button[role=menuitem],.cs-actions-popup button[role=menuitemcheckbox]{flex:none;width:100%;padding:8px 10px;border:0;border-radius:3px;background:#fff;text-align:left;color:#34505e;font:11px "Segoe UI",Arial,sans-serif;cursor:pointer}
+.cs-actions-popup button[role=menuitem]:hover,.cs-actions-popup button[role=menuitem]:focus-visible,.cs-actions-popup button[role=menuitemcheckbox]:hover,.cs-actions-popup button[role=menuitemcheckbox]:focus-visible{background:#eaf4f4;outline:2px solid #17868a;outline-offset:-2px}
+.cs-actions-popup button[role=menuitem]:disabled,.cs-actions-popup button[role=menuitemcheckbox]:disabled{opacity:.45;cursor:not-allowed}
+.cs-actions-popup button[role=menuitemcheckbox]{display:flex;justify-content:space-between;align-items:center;gap:9px}
+.cs-actions-popup button[role=menuitemcheckbox] span{color:#08777d;font-size:9px}
+.cs-actions-popup [role=group] label{display:flex;justify-content:space-between;align-items:center;gap:9px;padding:7px 10px;color:#526b77;font-size:10px}
+.cs-actions-popup select{max-width:120px;padding:4px;border:1px solid #d5e0e4;border-radius:3px;background:#fff;color:#34505e;font:10px "Segoe UI",Arial,sans-serif}
+
 .cs-tools[role=toolbar]{flex-wrap:wrap;align-items:center;max-height:112px;overflow:auto;padding:5px 8px}.cs-vector-canvas.tool-square,.cs-vector-canvas.tool-triangle,.cs-vector-canvas.tool-polygon,.cs-vector-canvas.tool-polyline,.cs-vector-canvas.tool-bezier,.cs-vector-canvas.tool-vertices{cursor:crosshair}.cs-vector-canvas [data-primitive-edge]{cursor:crosshair}.cs-selection-properties>label{display:flex;align-items:center;gap:5px}
 
 /* Diseñador vectorial Etapa A: galería, superficie y propiedades contextuales */
