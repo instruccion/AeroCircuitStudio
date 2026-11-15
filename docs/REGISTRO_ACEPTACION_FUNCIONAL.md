@@ -1,0 +1,157 @@
+# Registro de aceptación funcional
+
+Este registro separa estado de implementación, prueba automatizada y aceptación manual. Publicar código o pasar pruebas no equivale a aceptación del usuario. Las bibliotecas, ATA y niveles son organización documental; no determinan compatibilidad ni elegibilidad de conexión.
+
+## Bibliotecas
+
+### LIB-01 — Crear, renombrar y persistir bibliotecas
+
+- **Descripción:** crear una biblioteca con nombre/descripción, renombrarla sin cambiar su ID y conservarla al reabrir la aplicación.
+- **Estado:** probado automáticamente; aceptación manual del usuario pendiente.
+- **Archivos afectados:** `app/src/component-catalog/libraries.ts`, `app/src/component-catalog/libraries.test.ts`, `app/src/ComponentStudio.tsx`, `app/src/ComponentStudio.test.tsx`, `app/src/ComponentStudio.css`.
+- **Commit relacionado:** `6d5b79d` (`feat(libraries): implement L2.1 independent library registry`).
+- **Reproducción:** Biblioteca de Componentes → Nueva biblioteca → guardar «Biblioteca de Ensayo» → seleccionarla y renombrarla a «Ensayo Eléctrico» → cerrar y volver a abrir → comprobar mismo ID y presencia.
+- **Resultado de pruebas:** 127 pruebas en 20 archivos pasan; 16 pruebas focalizadas de bibliotecas/ComponentStudio pasan; build, lint y `git diff --check` pasan. Persistencia local separada, validación de registro, creación/renombrado y recarga en componente probados automáticamente; Chrome y ciclo real de cierre/reapertura todavía no comprobados.
+- **Fecha de aceptación:** no aceptada por el usuario.
+
+### LIB-02 — Crear y reorganizar categorías y subcategorías
+
+- **Descripción:** editar jerarquías de categorías dentro de una biblioteca.
+- **Estado:** pendiente.
+- **Archivos afectados:** no implementado; modelo de datos previsto en `app/src/component-catalog/libraries.ts`.
+- **Commit relacionado:** ninguno.
+- **Reproducción:** abrir una biblioteca, crear categoría y subcategoría, reordenarlas y volver a abrir.
+- **Resultado de pruebas:** no ejecutadas; L2.1 solo muestra las categorías iniciales.
+- **Fecha de aceptación:** no aceptada por el usuario.
+
+### LIB-03 — Asociar símbolo maestro a biblioteca/categoría
+
+- **Descripción:** crear una membresía organizativa sin duplicar ni modificar la identidad maestra.
+- **Estado:** pendiente.
+- **Archivos afectados:** `app/src/component-catalog/libraries.ts` contiene el contrato; interfaz y operaciones no implementadas.
+- **Commit relacionado:** ninguno.
+- **Reproducción:** seleccionar un símbolo sin clasificar y asociarlo a una biblioteca/categoría.
+- **Resultado de pruebas:** solo se valida estructuralmente el tipo de asociación; no existe flujo UI ni prueba de creación.
+- **Fecha de aceptación:** no aceptada por el usuario.
+
+### LIB-04 — Mover símbolo entre bibliotecas
+
+- **Descripción:** transferir una membresía sin alterar revisiones, terminales, planos ni conexiones.
+- **Estado:** pendiente.
+- **Archivos afectados:** operación e interfaz no implementadas; previsto en `app/src/component-catalog/libraries.ts`.
+- **Commit relacionado:** ninguno.
+- **Reproducción:** asociar un borrador a una biblioteca y moverlo a otra; comparar identidad y una instancia CAD previa.
+- **Resultado de pruebas:** no ejecutadas; movimiento excluido de L2.1.
+- **Fecha de aceptación:** no aceptada por el usuario.
+
+### LIB-05 — Membresías múltiples y retirada de asociación
+
+- **Descripción:** asociar la misma definición a varias bibliotecas y retirar una membresía sin borrar la definición ni las demás asociaciones.
+- **Estado:** pendiente.
+- **Archivos afectados:** contrato `LibraryMembership` en `app/src/component-catalog/libraries.ts`; operaciones no implementadas.
+- **Commit relacionado:** ninguno.
+- **Reproducción:** asociar un símbolo a dos bibliotecas, retirar una y verificar que sigue disponible en la otra y en Todos los símbolos.
+- **Resultado de pruebas:** no ejecutadas; el registro L2.1 inicia con cero membresías.
+- **Fecha de aceptación:** no aceptada por el usuario.
+
+### LIB-06 — Editar, duplicar y archivar con seguridad referencial
+
+- **Descripción:** administrar símbolos y obsolescencia sin referencias rotas ni borrado silencioso de definiciones usadas.
+- **Estado:** pendiente.
+- **Archivos afectados:** flujos no implementados; catálogo vigente en `app/src/component-catalog/catalog.ts`.
+- **Commit relacionado:** ninguno.
+- **Reproducción:** editar/duplicar/archivar una definición que tenga una instancia en un plano y comprobar historial y referencias.
+- **Resultado de pruebas:** no ejecutadas; L2.1 no expone estas acciones.
+- **Fecha de aceptación:** no aceptada por el usuario.
+
+## Editor vectorial
+
+### VEC-01 — Selección y arrastre individual de vértices
+
+- **Descripción:** seleccionar cada vértice del polígono y arrastrarlo sin cambiar los otros.
+- **Estado:** rechazado en la prueba funcional anterior; la corrección posterior tiene pruebas automatizadas, pero falta nueva aceptación manual.
+- **Archivos afectados:** `app/src/component-catalog/SymbolVectorEditor.tsx`, `app/src/component-catalog/SymbolVectorEditor.test.tsx`.
+- **Commit relacionado:** `5a4aeb9`.
+- **Reproducción:** crear polígono de cuatro lados, activar Editar vértices y arrastrar cada marcador por separado.
+- **Resultado de pruebas:** eventos pointer, coordenadas y vértices no afectados están cubiertos automáticamente; no demuestra interacción real aceptada en Chrome.
+- **Fecha de aceptación:** no aceptada por el usuario.
+
+### VEC-02 — Selección/eliminación individual de lados
+
+- **Descripción:** Mayús + clic selecciona un segmento; Supr elimina solo ese lado y deja una ruta abierta editable.
+- **Estado:** rechazado en la prueba funcional anterior; la corrección posterior tiene pruebas automatizadas, pero falta nueva aceptación manual.
+- **Archivos afectados:** `app/src/component-catalog/SymbolVectorEditor.tsx`, `app/src/component-catalog/SymbolVectorEditor.test.tsx`.
+- **Commit relacionado:** `5a4aeb9`.
+- **Reproducción:** sobre un cuadrilátero, Mayús + clic en un lado, presionar Supr, comprobar que quedan los otros segmentos y que no hay relleno.
+- **Resultado de pruebas:** selección, borrado, ruta abierta, ID y undo/redo están cubiertos automáticamente; aceptación Chrome pendiente.
+- **Fecha de aceptación:** no aceptada por el usuario.
+
+### VEC-03 — Dibujo de Línea libre desde geometría existente (C1)
+
+- **Descripción:** iniciar una línea sobre un vértice o segmento existente, seguir el puntero en cualquier ángulo y no mover la geometría subyacente.
+- **Estado:** probado automáticamente; aceptación manual pendiente.
+- **Archivos afectados:** `app/src/component-catalog/SymbolVectorEditor.tsx`, `app/src/component-catalog/SymbolVectorEditor.test.tsx`, `docs/PLAN_INCREMENTAL.md`.
+- **Commit relacionado:** `d6899b5`.
+- **Reproducción:** crear polígono abierto, elegir Línea, iniciar en el vértice y arrastrar una diagonal arriba y abajo.
+- **Resultado de pruebas:** tests pointer sobre vértice y overlay de lado confirman extremos libres y polígono intacto; Chrome no verificado.
+- **Fecha de aceptación:** no aceptada por el usuario.
+
+### VEC-04 — Imán geométrico calibrable e independiente de cuadrícula
+
+- **Descripción:** ajustar vértices/extremos con tolerancia en píxeles, mostrar objetivo, sin crear conexión semántica automática.
+- **Estado:** pendiente.
+- **Archivos afectados:** control y algoritmo no implementados; `SymbolVectorEditor.tsx` conserva ajuste a cuadrícula existente.
+- **Commit relacionado:** ninguno.
+- **Reproducción:** alternar cuadrícula e imán independientemente, variar tolerancia y probar captura activada/desactivada.
+- **Resultado de pruebas:** no existen pruebas de esta función.
+- **Fecha de aceptación:** no aceptada por el usuario.
+
+### VEC-05 — Inspector contextual de formas
+
+- **Descripción:** propiedades de círculo/elipse cambian según herramienta u objeto y se reflejan en la geometría SVG.
+- **Estado:** probado automáticamente; comprobación y aceptación manual pendientes.
+- **Archivos afectados:** `app/src/component-catalog/SymbolVectorEditor.tsx`, `app/src/component-catalog/SymbolVectorEditor.test.tsx`.
+- **Commit relacionado:** `5a4aeb9`.
+- **Reproducción:** crear círculo, editar diámetro; crear elipse, editar ancho/alto y verificar que el círculo previo no cambie.
+- **Resultado de pruebas:** pruebas DOM cubren configuraciones, geometría, undo/redo y persistencia local del editor; no hay aceptación visual del usuario registrada.
+- **Fecha de aceptación:** no aceptada por el usuario.
+
+### VEC-06 — Acceso y desplazamiento del inspector derecho
+
+- **Descripción:** acceder mediante scroll a todas las propiedades inferiores en diferentes tamaños y zoom del navegador.
+- **Estado:** pendiente.
+- **Archivos afectados:** layout e inspector de `app/src/ComponentStudio.css` y `app/src/component-catalog/SymbolVectorEditor.tsx`.
+- **Commit relacionado:** ninguno para la corrección de scroll.
+- **Reproducción:** seleccionar una línea y desplazarse hasta las últimas propiedades con rueda y barra vertical.
+- **Resultado de pruebas:** no hay verificación visual responsiva registrada.
+- **Fecha de aceptación:** no aceptada por el usuario.
+
+### VEC-07 — Alinear, distribuir y ordenar objetos
+
+- **Descripción:** alineación/distribución geométrica y cambios reales del orden SVG, con undo/redo.
+- **Estado:** pendiente.
+- **Archivos afectados:** operaciones no implementadas.
+- **Commit relacionado:** ninguno.
+- **Reproducción:** seleccionar tres figuras, alinear y distribuir; traer una al frente y enviarla al fondo.
+- **Resultado de pruebas:** no ejecutadas.
+- **Fecha de aceptación:** no aceptada por el usuario.
+
+### VEC-08 — Agrupación y edición colectiva
+
+- **Descripción:** agrupar, transformar proporcionalmente, aplicar estilos colectivos y editar miembros sin perder geometría.
+- **Estado:** pendiente de aceptación funcional integral.
+- **Archivos afectados:** `app/src/component-catalog/vector-groups.ts`, `app/src/component-catalog/SymbolVectorEditor.tsx`.
+- **Commit relacionado:** capacidades incluidas en `5a4aeb9`; aceptación integral no registrada.
+- **Reproducción:** dibujar primitivas, agrupar, mover/escalar, cambiar estilo, editar una primitiva, duplicar, desagrupar y persistir.
+- **Resultado de pruebas:** existen pruebas automatizadas parciales; el flujo completo visual no está aprobado.
+- **Fecha de aceptación:** no aceptada por el usuario.
+
+### VEC-09 — Menú Más acciones sobre el lienzo
+
+- **Descripción:** menú completo, legible y operable por ratón/teclado sin recorte por el toolbar o el lienzo.
+- **Estado:** probado automáticamente; aceptación visual pendiente.
+- **Archivos afectados:** `app/src/component-catalog/FloatingActionsMenu.tsx`, `floating-menu-position.ts`, sus pruebas y `app/src/ComponentStudio.css`.
+- **Commit relacionado:** `5a4aeb9`.
+- **Reproducción:** abrir Más acciones, activar una opción, cerrar con Escape/fuera y repetir con ventana estrecha.
+- **Resultado de pruebas:** tests DOM cubren apertura/cierre, comandos y cálculo de posición; prueba visual Chrome no registrada como aceptada.
+- **Fecha de aceptación:** no aceptada por el usuario.
