@@ -250,10 +250,10 @@ Este registro separa estado de implementación, prueba automatizada y aceptació
 ## CONN-01 — Especificación de conductores, tuberías y ductos
 
 - **Descripción:** separar representación gráfica/documental, topología/conectividad y comportamiento físico/operacional para líneas eléctricas y conducciones de fluidos; documentar clases, referencias, perfiles de patrón y transición compatible con enlaces JointJS existentes.
-- **Estado:** propuesta documentada en ADR-009; pendiente de revisión/aprobación del usuario. No implementada.
+- **Estado:** PROPUESTA NO APROBADA; ADR-009 ampliada con la revisión de las cuatro referencias descritas por el usuario y pendiente de revisión técnica. No implementar herramientas todavía.
 - **Archivos afectados:** `docs/ADR-009-conductores-tuberias-ductos.md`, `docs/REGISTRO_ACEPTACION_FUNCIONAL.md`.
-- **Commit relacionado:** commit documental independiente de CONN-01; SHA en la entrega.
-- **Reproducción/revisión:** leer ADR-009; revisar inventario `dia.Link`/`WireConnection`, entidades propuestas, tabla de correspondencia R1–R4 y límites de fuentes para clases hidráulicas, neumáticas, combustible y lubricación.
-- **Resultado de pruebas:** no se ejecutaron pruebas de aplicación porque este incremento solo modifica documentos; se ejecutará `git diff --check`. ADR-009 registra las pruebas necesarias para la futura implementación.
-- **Referencias:** se inspeccionó la sección CABLEADO / CONDUCTORES y figuras embebidas de `referencias/SIMBOLOGÍA Y ESQUEMÁTICOS AERONÁUTICOS Rev1.docx`. La carpeta local no contiene cuatro imágenes separadas R1–R4; la tabla mapea cuatro convenciones documentadas y marca la verificación visual exacta pendiente. No se halló allí un patrón universal de tubería/ducto de fluidos.
+- **Commit relacionado:** versión inicial `1092d60ed47fdeefc76df54db64f7a9c7b7befff`; revisión documental actual en un commit independiente, SHA en la entrega.
+- **Reproducción/revisión:** leer ADR-009; revisar inventario `dia.Link`/`WireConnection`, el contrato propuesto para los dominios (incluida lubricación), la matriz R1–R4, las fichas de conexión y el flujo de edición.
+- **Resultado de pruebas:** no se ejecutan pruebas de aplicación porque este incremento solo modifica documentación; `git diff --check` es el gate automatizado. Las pruebas futuras quedan descritas en ADR-009.
+- **Referencias:** no se encontraron los cuatro originales de imagen entre los adjuntos de esta tarea. Solo está disponible la descripción textual del usuario. El DOCX local contiene evidencia eléctrica relacionada, pero no se presume que corresponda a R1 ni se usa para atribuir patrones a R2–R4. Las capturas hidráulica, combinada y de lubricación quedan pendientes; se solicita incorporar los originales en `referencias/` o adjuntarlos para la siguiente revisión.
 - **Fecha de aceptación:** pendiente.

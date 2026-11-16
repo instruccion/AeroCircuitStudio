@@ -1,7 +1,7 @@
 # ADR-009: arquitectura de conductores, tuberías y ductos aeronáuticos
 
-- **Estado:** propuesta para revisión; no aprobada ni implementada.
-- **Fecha:** 2026-11-15.
+- **Estado:** PROPUESTA — NO APROBADA; no implementada.
+- **Fecha:** 2026-11-16 (revisión de referencias y ampliación de modelo).
 - **Ámbito:** modelo gráfico/documental y conectividad de conductores eléctricos, tuberías y ductos. No define comportamiento físico ni operativo.
 - **Evoluciona:** ADR-001, ADR-003 y ADR-005; conserva esas decisiones históricas.
 
@@ -13,11 +13,13 @@ El adaptador `connectionFromLink()` verifica que los extremos sean puertos o uni
 
 `PhysicalDomain` y `ComponentDomain` incluyen energía eléctrica, señal eléctrica, electrónica, hidráulica, neumática, combustible, mecánica, térmica, control y datos. No incluyen lubricación. El contrato de puertos del catálogo contiene dominio, interfaz, rol, dirección/causalidad y restricciones, pero no es un contrato de segmentos de conducción.
 
-## Material de referencia revisado
+## Fuentes y acceso a las cuatro capturas
 
-Se encontró `referencias/SIMBOLOGÍA Y ESQUEMÁTICOS AERONÁUTICOS Rev1.docx`. En su sección **CABLEADO / CONDUCTORES** y subsección **Conductores - cruces y empalmes de conductores** se revisaron las definiciones escritas y las figuras incrustadas correspondientes (`image99.png`, `image100.png`, `image101.png` dentro del paquete DOCX). No se copiaron las imágenes a la aplicación ni al repositorio. El documento de referencia no se declara manual autorizado de mantenimiento ni fuente universal de convenciones de fabricante.
+Las cuatro capturas descritas en la revisión no están disponibles como imágenes originales en los adjuntos de esta tarea. En el proyecto existen `referencias/SIMBOLOGÍA Y ESQUEMÁTICOS AERONÁUTICOS Rev1.docx`, `Simbología Laser 1.pptx` y `Simbología.rar`; esos materiales generales no se identifican como las cuatro capturas enumeradas y no permiten reconstruir sus detalles. No se deben equiparar.
 
-La carpeta no contiene cuatro imágenes separadas que puedan identificarse como R1–R4. La tabla distingue cuatro convenciones del material encontrado, no cuatro activos independientes. La geometría visual exacta debe contrastarse con la página/región original antes de promover estilos al catálogo. Las figuras inspeccionadas que apoyan esa lectura incluyen cruce con punto/sin punto, conductores trifásicos A/B/C/N y una derivación con nodo.
+El DOCX sí contiene una sección **CABLEADO / CONDUCTORES** con texto sobre líneas sólidas y discontinuas, una sección **Conductores - cruces y empalmes de conductores**, y figuras incrustadas con cruces, fases A/B/C/N y una derivación. Esa fuente es evidencia secundaria independiente únicamente para los elementos que afirma; no demuestra que sea la captura 1 ni sustenta convenciones de las capturas 2–4. No se copiaron sus imágenes al repositorio ni a la biblioteca. El documento no se declara manual autorizado de mantenimiento ni fuente universal de convenciones de fabricante.
+
+La correspondencia de abajo registra solo los temas expresamente indicados por el usuario y el nivel de acceso. Para verificación gráfica exacta, solicitar incorporar los cuatro originales al directorio `referencias/` o volverlos a adjuntar. Hasta entonces, todos los patrones específicos no observados permanecen `unknown`/`unvalidated`; no se dibujan ni publican estilos definitivos.
 
 ## Separación obligatoria de capas
 
@@ -36,9 +38,13 @@ Los IDs de la ruta gráfica y de la conectividad deben ser estables y relacionad
 
 ### B. Topología y conectividad
 
-Propuesta para separar enlaces semánticos de las rutas:
+Propuesta para separar enlaces semánticos de las rutas y representar lubricación formalmente como dominio de conducción:
 
 ```ts
+type ConveyanceDomain =
+  | 'electrical_power' | 'electrical_signal' | 'electronic'
+  | 'hydraulic' | 'pneumatic' | 'fuel' | 'lubrication'
+
 type ConnectionEndpoint =
   | { kind: 'componentPort'; elementId: string; portId: string }
   | { kind: 'junction'; junctionId: string }
@@ -48,7 +54,9 @@ type ConnectionEndpoint =
 interface ConnectionEdge {
   id: string
   routeId: string | null
-  domain: PhysicalDomain | 'lubrication'
+  domain: ConveyanceDomain
+  functionClassId: string | null
+  profileId: string | null
   interfaceId: string | null
   source: ConnectionEndpoint
   target: ConnectionEndpoint
@@ -57,7 +65,7 @@ interface ConnectionEdge {
 
 interface JunctionNode {
   id: string
-  domain: PhysicalDomain | 'lubrication'
+  domain: ConveyanceDomain
   point: { x: number; y: number }
   explicit: true
 }
@@ -70,7 +78,7 @@ interface VisualCrossing {
 }
 ```
 
-El ejemplo es un contrato propuesto, no código vigente. `lubrication` requiere extender los dominios compartidos del CAD y catálogo mediante una versión de esquema compatible. Una conexión real en una intersección se expresa como `JunctionNode` explícita con aristas incidentes; una `VisualCrossing` solo documenta el cruce y no se convierte en junction. No se crea ni se elimina conectividad por proximidad, coincidencia o cambio de ruta.
+El ejemplo es un contrato propuesto, no código vigente. La función de línea (`functionClassId`) y el perfil documental (`profileId`) son independientes del dominio. `lubrication` requiere extender los dominios compartidos del CAD y catálogo mediante una versión de esquema compatible. Una conexión real en una intersección se expresa como `JunctionNode` explícita con aristas incidentes; una `VisualCrossing` solo documenta el cruce y no se convierte en junction. No se crea ni se elimina conectividad por proximidad, coincidencia o cambio de ruta.
 
 Las redes serán resultados derivados de los endpoints/junctions explícitos y de compatibilidad declarada. Los segmentos gráficos que forman una ruta ortogonal no se convierten en varias conexiones semánticas solo por tener codos. Los cambios geométricos de ruta conservan IDs y bindings de endpoints. Los enlaces antiguos mantienen IDs y se leen mediante un adaptador legado.
 
@@ -81,58 +89,122 @@ Las redes serán resultados derivados de los endpoints/junctions explícitos y d
 - Dirección calculada de corriente, flujo, presión, temperatura, falla o cortocircuito solo podrá mostrarse como resultado si un modelo aplicable produjo el resultado y la evaluación quedó identificada. Sin ello, se presenta como desconocido/no calculado o no se presenta.
 - Un corto requiere una condición de falla declarada y evaluada; una animación o intersección dibujada no lo constituye.
 
-## Correspondencia de cuatro convenciones documentales
+## Correspondencia con las cuatro capturas aportadas
 
-| Ref. | Referencia encontrada | Requisito visual/documental | Regla de topología | Estado / límite |
+La columna «base observable» separa la descripción textual recibida de la inspección directa de píxeles. No se completan los detalles que requieren la captura original.
+
+| Ref. | Tema descrito por el usuario | Base observable en esta revisión | Correspondencia y regla propuesta | Pendiente para validación |
 |---|---|---|---|---|
-| R1 | DOCX, **CABLEADO / CONDUCTORES**: cable representado con línea sólida de extremo a extremo. | Perfil de estilo puede describir continuidad gráfica conforme a esa fuente. | La continuidad se determina por endpoints/bindings; el sólido no crea nodos ni reemplaza IDs. | Definición textual encontrada; no registrar como estándar universal ni como cálculo de corriente. |
-| R2 | Misma sección: línea discontinua cuando una o más terminaciones no se muestran; remite al índice ATA donde aparecen. | El estilo se vincula a una `ContinuationReference` y a una fuente/índice configurados. | No equivale a interrupción eléctrica. Si no se identifica el destino, conectividad queda pendiente/no evaluable. | Definición textual encontrada; el ID/índice destino debe capturarse explícitamente. |
-| R3 | Sub-sección **Conductores - cruces y empalmes** y figura incrustada de cruces con punto/nudo (`image100.png`). | El marcador de punto se dibuja según el perfil documental aplicable. | El punto visible debe corresponder a una `JunctionNode` explícita; el dibujo por sí solo no genera la junction. | La fuente describe unión; el grafo semántico debe conservarla aunque cambie la apariencia. |
-| R4 | Misma sub-sección y figura de cruce limpio sin punto (`image100.png`). | El cruce conserva visualmente líneas que se cruzan sin marcador de unión. | Rutas independientes permanecen en redes separadas, salvo que se conecten mediante endpoints/junction explícitos. | La fuente lo describe como no interconectado; una intersección de coordenadas no une redes. |
+| 1 | Convenciones de conductores eléctricos, cruces, empalmes y terminales. | Descripción textual del usuario disponible. Captura original no accesible. El DOCX local tiene una sección eléctrica relacionada, pero no se ha confirmado que sea esa captura. | La representación se vincula a un perfil eléctrico documentado; conexión por puertos/nodos/continuidades identificadas. Cruce limpio no une. | Contrastar geometría, trazos, marcadores y representación de terminales contra la imagen original; no trasladar automáticamente el DOCX. |
+| 2 | Representaciones de líneas de un sistema hidráulico. | Solo descripción textual; no se observa la leyenda ni trazos de la captura. | Perfil `hydraulic` y `functionClassId` separados; funciones/patrones quedan desconocidos hasta leer la referencia. | Identificar patrones, grosores, funciones, repetición, extremos y nodos en la imagen/fuente original. |
+| 3 | Esquema combinado de combustible, electricidad, indicaciones y conducción. | Solo descripción textual; el esquema original no está accesible. | Cada ruta conserva su dominio/perfil; coexistir en una hoja no combina dominios ni crea conectividad. | Determinar qué significan visualmente las conducciones e indicaciones y cómo se distinguen en la fuente. |
+| 4 | Esquema de lubricación de motor/APU con leyenda de recorridos de aceite. | Solo descripción textual; leyenda y rutas no están visibles. | Incorporar formalmente `lubrication` como dominio, con funciones y estilos ligados a esa leyenda específica; no heredar automáticamente patrones hidráulicos. | Recuperar el original para nombrar las clases/rutas y su simbología sin reconstrucción. |
 
-**Referencias visuales adicionales en el mismo documento:** `image99.png` muestra conductores identificados A, B, C y N; la especificación permite configurar nomenclatura y no fusionar las fases. `image101.png` muestra una derivación con punto. Estos elementos requieren correspondencia visual/revisión humana antes de incorporarse como plantilla. No se identificó en las referencias revisadas un patrón de línea universal para hidráulica, neumática, combustible o lubricación.
+**Evidencia secundaria del DOCX, separada de las cuatro capturas:** el texto local describe línea sólida como cable continuo, línea discontinua cuando faltan terminaciones representadas con referencia al índice ATA, empalme con punto y cruce limpio sin unión. Sus figuras embebidas también muestran A/B/C/N, cruces y una derivación. Estos datos no se atribuyen a las capturas 2, 3 o 4, ni completan la captura 1 sin una comparación visual. No se ha verificado allí una leyenda hidráulica, de combustible ni de lubricación.
 
-## Propiedades propuestas por herramienta
+## Ficha de representación y clases de conexión propuestas
 
-| Herramienta | Propiedades documentales/gráficas | Propiedades topológicas | Campos físicos opcionales |
-|---|---|---|---|
-| Conductor eléctrico | Perfil/fuente, clase documental, patrón, color, espesor, escala, etiqueta de conductor, marcador y referencia de continuidad. | Terminal inicial/final, junction o continuidad referenciada; dominio e interfaz; fase/conductor miembro. | Solo valores con nombre, unidad, límites y procedencia; por defecto ausentes/no validados. |
-| Cruce sin unión | Rutas participantes, ubicación, estilo de cruce y perfil. | Relación explícita `not_connected`; no crea conexión. | Ninguno por defecto. |
-| Empalme/unión | Marcador y geometría de nodo del perfil. | ID de `JunctionNode`, dominio e IDs de aristas incidentes. | Ninguno por defecto. |
-| Tira de terminales | Símbolo/documentación de tira, etiquetas/índices de terminal. | IDs independientes por pin; cada continuidad se declara mediante conexión explícita. | Ninguno por defecto. |
-| Referencia fuera de hoja | Clave, destino documental, ATA/hoja/índice según perfil y fuente. | Bindings a ambos extremos cuando se resuelvan; destino ausente permanece no evaluable. | Ninguno por defecto. |
-| Tubería/ducto de fluido | Dominio, clase específica del perfil (p. ej. presión/retorno solo si la fuente lo declara), patrón, escala, etiquetas y procedencia. | Extremos, junctions/derivaciones explícitos, interfaz y compatibilidad de dominio. | Fluido, presión, caudal, temperatura, dirección y otras magnitudes solo con unidad, restricción y referencia verificable. |
-| Haz multifásico | Grupo gráfico, etiquetas configurables A/B/C/N y referencia de convención. | Cada miembro tiene su propia ruta/topología; el haz es solo agrupación. | Ninguno por defecto. |
+Cada entrada del registro de estilos debe definir una `ConnectionRepresentationProfile` con estos campos. Los tipos y propiedades son contratos editoriales propuestos, no presets ni trazos disponibles en la interfaz.
+
+| Campo de ficha | Contenido requerido | Regla si no hay evidencia |
+|---|---|---|
+| Identidad | ID estable y nombre legible. | No usar nombre de clase como ID mutable. |
+| Dominio físico | `electrical_power`, `electrical_signal`, `electronic`, `hydraulic`, `pneumatic`, `fuel` o `lubrication`, según la interfaz declarada. | `unknown` hasta clasificar con fuente/contexto. |
+| Función | ID de clase dentro de un perfil documental (p. ej. suministro, presión, retorno, drenaje, ventilación, indicación). | Vocabulario extensible por perfil; ninguna función obtiene un patrón universal por su nombre. |
+| Estilo vectorial | ID del estilo, primitiva/path, color y visibilidad, con cap/join/esquinas. | `styleId: null` / `unknown`, sin crear un dibujo de ejemplo que se confunda con convención. |
+| Grosor | Valor y unidad/papel/escala en que se definió. | Valor no definido, no adivinar en SVG/CSS. |
+| Patrón/repetición | Continuidad, dash, punto, doble, hatch o patrón repetitivo; largo, espacio, fase y período si la fuente los declara. | Tipo y parámetros `unknown`; no mapear guiones desde otra referencia. |
+| Escala | Escala de dibujo, unidad y regla de escalado al zoom/exportar. | No fijar `non-scaling-stroke` ni valores de impresión sin una prueba fuente. |
+| Extremos/marcadores | Terminaciones, flechas, conectores o marcador de referencia con geometría/IDs. | Ausencia no se interpreta como puerto abierto/cerrado. |
+| Nodos/derivaciones | Política gráfica de cruce, empalme, junction y rama. | Solo conectividad explícita; apariencia pendiente de perfil. |
+| Referencia documental | Documento, revisión, página, región/figura, fabricante/perfil y nota de procedencia. | Campos vacíos y condición `not_evaluable`; descripción del usuario se conserva como descripción, no como cita técnica. |
+| Validación | Estado y evidencias/revisor: `unknown`, `draft`, `reviewed` o `validated`. | No se puede marcar validado solo por cambiar el estado del registro. |
+
+| Clase propuesta (sin estilo definitivo) | Dominio | Funciones configurables | Topología/propiedades propias | Estado de referencia |
+|---|---|---|---|---|
+| Conductor eléctrico | `electrical_power` o `electrical_signal` | Clasificación documental propia del perfil | Puertos/continuidad, identificador de conductor, referencias de terminación; fases como miembros separados | Patrones a confirmar en captura 1 y fuente eléctrica específica. |
+| Conducción hidráulica | `hydraulic` | Clase libre referenciada por perfil; presión/retorno/drenaje solo si la leyenda lo documenta | Extremos, uniones y ramas explícitas; propiedades físicas opcionales con unidades/fuente | Captura 2 descrita, imagen no disponible; estilo no definido. |
+| Conducción de combustible | `fuel` | Clase libre referenciada por perfil, sin equipararla a una hidráulica | Binding independiente, interfaceId propia, uniones según fuente | Captura 3 descrita, imagen no disponible; estilo no definido. |
+| Conducción de lubricación | `lubrication` (dominio propuesto) | Referenciar cada clase/ruta nombrada en la leyenda de aceite; no preasignar presión, alimentación o retorno | Perfil dedicado a motor/APU y su fuente, nodos y endpoints explícitos | Captura 4 descrita, imagen/leyenda no disponible; estilo y funciones no definidos. |
+| Conducción neumática | `pneumatic` | Clase configurable de acuerdo con fuente aplicable | Interfaces, extremos, junctions/ramas; nunca se conecta a hidráulica por compartir “fluido” | Sin referencia visual disponible en las cuatro descripciones; estilo pendiente. |
+| Haz trifásico/documental | Agrupación eléctrica | Nombres de fases y neutro configurables según fuente | Cada conductor/fase conserva ID, endpoints y red propios; el haz es agrupación visual solamente | DOCX local contiene una ilustración A/B/C/N, no atribuida a captura alguna. |
+| Referencia fuera de hoja | Dominio de la conexión referida | Continuidad/sheet-reference según perfil | Clave y target documental; sin resolución remota queda no evaluable | Exige convención y destino de fuente. |
+| Cruce / unión explícita | Dominio de las rutas | No es una clase de flujo; indica relación gráfica/topológica | Cruce no conectado mantiene redes separadas; unión usa `JunctionNode` e IDs de aristas incidentes | La captura 1 está descrita, no inspeccionada; DOCX local apoya separadamente punto/no punto. |
+| Tira de terminales | Componente/representación documental, no dominio de línea | Designadores de tira/pin según fuente | Terminales con IDs separados; no hay continuidad automática entre posiciones vecinas | Captura 1 la describe, pero detalle gráfico pendiente. |
+
+La función de cada conducción y su estilo se seleccionan independientemente. En particular, `pressure`, `return` y `drain` pueden clasificarse como funciones solamente si la fuente de ese perfil confirma los nombres; esos nombres no fijan por sí solos dash, grosor ni color.
 
 ## Patrones vectoriales y exportación
 
-La propuesta permite estilos reutilizables `solid`, `dashed`, `dotted`, `double`, `hatched` y patrón repetitivo definido por perfil, además de marcadores/anotaciones, cap/join y esquinas. La aplicación guarda una definición de estilo por ID y no expande visualmente el patrón a segmentos semánticos.
+El contrato puede representar línea continua, discontinua, punteada, doble, tramado, patrón repetitivo, marcadores/anotaciones, cap/join y esquinas. Esto describe capacidades del modelo, no un catálogo de estilos aeronáuticos ya aprobado. No se crean presets ni se asignan valores concretos hasta cotejar una referencia visual y su perfil documental.
 
-Los parámetros del patrón deben tener unidades de documento/impresión y escala/perfil definidos. El zoom solo cambia la vista; no cambia el estilo persistido. SVG/PDF deben exportar la misma geometría y definiciones de patrón con IDs locales únicos. El comportamiento de trazo no escalable queda como opción solo para anotaciones, no como default para conductores, hasta que el usuario apruebe una convención de dibujo. Legibilidad y fidelidad de impresión requieren prueba visual futura.
+Cada parámetro debe portar unidad o base de escala documental. El zoom solo cambia la vista; no cambia el estilo persistido. SVG/PDF deben exportar la geometría y la definición versionada del patrón con IDs locales únicos. El modo de trazo escalable queda indefinido por perfil; no se adopta `non-scaling-stroke` como default. La fidelidad de pantalla e impresión requiere comparación visual y prueba exportada contra la fuente.
+
+## Flujo de edición propuesto
+
+El editor de rutas será una herramienta de conectividad semántica, distinta de la paleta de primitivas SVG:
+
+1. El usuario elige una clase de conexión y un `ConnectionRepresentationProfile` ya revisado, o selecciona explícitamente un perfil provisional cuyo estilo aparece como desconocido. El dominio y la función se escogen en campos separados.
+2. Para iniciar en un puerto, el puntero debe caer sobre un port ID del componente. El CAD crea una ruta gráfica y bindings de endpoints identificados. El validador consulta dominio, interfaceId, cardinalidad/multiplicidad y reglas declaradas; incompatibilidad o falta de datos detiene la conexión o la deja condicional/no evaluable. El punto visual no sustituye al port ID.
+3. Clics sucesivos añaden waypoints geométricos. Arrastrar un waypoint cambia únicamente la ruta; los bindings semánticos a puerto/referencia permanecen estables. La ortogonalidad y el router son ajustes de trazado, no reglas de conectividad.
+4. «Crear derivación» solicita elegir un punto/ruta y genera un `JunctionNode` explícito con ID, dominio y edges incidentes; todas las aristas afectadas se actualizan en una operación undo/redo. Una rama dibujada que no usa este comando queda como cruce visual/no conectado o sin clasificar.
+5. «Cruzar sin conexión» registra los IDs de las rutas participantes y relación `not_connected`; no añade endpoints compartidos ni altera las redes. El arrastre o snapping coincidente nunca convierte el cruce en unión.
+6. «Insertar referencia fuera de hoja» requiere una clave y destino documental seleccionados o permite guardarla como no resuelta. El estilo discontinuo, cuando un perfil lo indique, es una representación documental y no estado abierto del circuito.
+7. El inspector de recorrido edita propiedades del perfil y anotaciones, no puertos maestros. Modificar nombre, patrón, escala o fuente no cambia topología. Cambiar dominio/interfaz sí pasa por validación y confirmación si vuelve incompatible un edge.
+8. Seleccionar/mover un segmento ortogonal intermedio permite rerutearlo conservando los endpoints. Eliminar un vértice/waypoint simplifica geometría sin eliminar la conexión. Eliminar un tramo que tenga significado topológico es una operación diferente: exige confirmación y elimina/actualiza solo el `ConnectionEdge` correspondiente dentro de la misma transacción undoable; el resto de edges, nodos y referencias no afectados conserva sus IDs.
+9. Cambiar de selección, hoja, zoom o modo visual no modifica conectividad. Los cambios geométricos y topológicos se guardan juntos en un snapshot versionado y se restauran de forma atómica con undo/redo.
+
+## Estados, fallas y visualización
+
+El documento y la UI deben mostrar por separado:
+
+| Dimensión | Contenido | Puede cambiar la topología/base gráfica |
+|---|---|---|
+| Estado gráfico/documental | Perfil, estilo, etiquetas, referencias y validación de procedencia. | Puede cambiar el estilo al editar; nunca infiere conectividad o estado físico. |
+| Estado de conectividad | Vínculos por IDs, estado de validación del edge, referencia remota resuelta/no resuelta. | Solo una operación explícita de topología lo cambia. |
+| Estado operativo calculado | Resultado de modelo aplicable, con engine/version/input/provenance. Si falta cálculo: desconocido/no calculado. | Se muestra como overlay; no modifica ruta ni perfil. |
+| Condición de falla | Declaración de escenario y resultado de evaluación independiente. Una falla declarada aún puede no estar evaluada. | No corta ni crea edges salvo que el modelo de falla evaluado lo ordene expresamente y se registre como resultado separado. |
+| Animación/overlay | Preferencia visual, movimiento reducido, color/ritmo y estado de presentación. | Capa transitoria; no altera la línea documental, port IDs, red o condición calculada. |
+
+Una línea discontinua documental no se anima como corriente/flujo. No se muestra corriente, aceite circulante, combustible, presión, temperatura, dirección o cortocircuito como real si no existe un motor y datos que soporten ese resultado. La animación de UI actual permanece expresamente visual/demostrativa.
 
 ## Compatibilidad y transición no destructiva
 
 1. Mantener `WireConnection` y documentos `schemaVersion: 1` legibles. No convertir automáticamente enlaces existentes a una clase, patrón o referencia de continuidad.
-2. Un adaptador de lectura representa los enlaces históricos con su aspecto actual y conserva `id`, endpoints, dominio, interfaz opcional y router. La falta de procedencia se marca como `unknown`, no se rellena por inferencia.
-3. Introducir nuevos contratos en un cambio separado con versión y validación explícitas. La extensión de `lubrication`, estilos documentales, continuation references y crossing relation necesita parser/exporter compatibles antes de habilitar herramientas de autoría.
-4. La migración de un documento solo ocurre en una operación explícita, con vista de diferencias, preservación del original y round-trip de grafos, terminales, conexiones y hojas. Esta ADR no autoriza ni ejecuta migraciones.
-5. Los estilos heredados y de fuente deben conservarse si ya existen; retirar una membresía, cambiar biblioteca, nivel o ATA no modifica topología ni runtime.
+2. Un adaptador de lectura representa los enlaces históricos con su aspecto actual y conserva `id`, endpoints, dominio, interfaz opcional, router y atributos gráficos serializados. La falta de procedencia/clase se marca `unknown`, no se rellena por inferencia.
+3. Introducir `lubrication` y los perfiles en una extensión versionada compatible de los contratos de proyecto y catálogo. Antes de autoría, todos los parsers, validators, interacciones y exportadores deben reconocer el dominio nuevo sin convertir documentos antiguos.
+4. `junctionData` histórico continúa válido con su dominio grabado; no se relabela ni se conecta a una red de lubricación durante migración. Los cruces históricos sin relación explícita no se reinterpretan como junction.
+5. La migración de un documento solo ocurre en operación explícita, con vista de diferencias, preservación del original y round-trip de grafos, terminales, conexiones y hojas. Esta ADR no autoriza ni ejecuta migraciones.
+6. Los estilos heredados y de fuente deben conservarse si ya existen; retirar una membresía, cambiar biblioteca, nivel o ATA no modifica topología ni runtime.
 
 ## Funciones existentes y faltantes
 
 **Existente:** JointJS `dia.Link`, router Manhattan, extremos conectados a IDs de celda/puerto, rutas/atributos SVG en grafo, `WireConnection` paralelo, junction de ensayo explícita en dominio eléctrico, compatibilidad básica por dominio/interfaz/dirección, derivación de redes desde IDs y overlay de animación visual etiquetado/no calculado.
 
-**Faltante:** catálogo de perfiles documentales y procedencia por línea; clases de conductor/fluido; entidad y render de referencia fuera de hoja; modelo explícito de cruce sin unión; bundle de fases; terminal strips con pines independientes; topología de fluidos con `lubrication`; interoperabilidad SVG/PDF de patrones repetitivos; validaciones de multiplicidad/compatibilidad integradas; pruebas de round-trip de nuevos contratos y migración. No está implementado un motor físico que calcule corriente, flujo, presión o fallas.
+**Faltante:** catálogo validado de perfiles y funciones por fuente; fichas persistentes de representación; editor de rutas que permita iniciar desde puerto, añadir/mover waypoints, editar derivaciones/cruces, manejar referencias entre hojas y operar segmentos topológicos sin perder identidades; clases de conductor/fluido; modelo/render de continuidad fuera de hoja; cruce sin conexión; bundle de fases; terminal strips con pines independientes; soporte de proyecto/catálogo para `lubrication`; interoperabilidad SVG/PDF de patrones; validación integrada de multiplicidad/compatibilidad; pruebas de round-trip/migración. No está implementado un motor físico que calcule corriente, flujo, presión, temperatura o fallas.
 
-**Dependencias:** resolución gráfica/autorización de fuente y perfil; IDs de ruta/nodo/ref estables; contrato versionado del proyecto; unión de catálogo de interfaces/dominios; renderer vectorial/exportador; validación semántica independiente de JointJS; UX para endpoints, cruces, referencias y estados indeterminados; pruebas automatizadas y manuales de edición/movimiento/zoom/exportación.
+**Dependencias:** incorporación y revisión de las cuatro capturas originales; resolución de fuentes/perfiles por dominio; IDs estables para rutas, nodes, refs y funciones; extensión versionada de tipos y parsers de proyecto/catálogo; interoperabilidad JointJS/SVG/PDF; validador semántico independiente del renderer; UX para endpoints, cruces, ramas, refs y estados; pruebas automatizadas y manuales de edición/movimiento/zoom/exportación. No ejecutar dependencia técnica o migración como parte de este ADR.
 
 ## Decisión propuesta
 
 Adoptar el modelo de tres capas de esta ADR como destino de arquitectura: rutas y patrones documentales separados de las aristas/redes semánticas, y ambas separadas del runtime físico. Reutilizar JointJS solo para renderizar/editar rutas; no delegar en la geometría de JointJS la autoridad sobre conectividad. Aplicar perfiles de simbología por fuente y dominio, sin mapear patrones de un fabricante/documento a otro. No añadir simulación física a esta fase.
 
-## Verificación/aceptación futura
+## Pruebas de aceptación futuras
 
-Antes de aprobar implementación, revisar las cuatro referencias visuales originales junto con el usuario, definir cómo se representa una terminación no visible y validar cada clase de línea de fluidos contra su fuente documental. Después, exigir pruebas de: dos redes que se cruzan sin unión; unión explícita que persiste al mover/rerutear; referencia de continuidad resoluble/no resoluble; fases A/B/C/N independientes; tuberías de dominios incompatibles rechazadas; SVG/PDF con patrones legibles a varios zoom/escala; round-trip de proyecto anterior sin cambios de topología.
+No son pruebas ejecutadas; se exigirán al implementar en incrementos separados, después de revisar las referencias originales:
+
+1. Para cada captura R1–R4, registrar origen, revisión, región, dominio, función y patrón observable con aprobación del usuario; si la imagen no determina un dato, permanece `unknown`.
+2. Iniciar una conexión desde un puerto real; agregar/mover waypoints y cambiar zoom/pan; comprobar posición visible, endpoints vinculados por ID y sin unión por proximidad.
+3. Crear una derivación explícita y verificar una sola `JunctionNode` con aristas incidentes. Dibujar un cruce no conectado y demostrar que sus dos redes siguen siendo distintas antes/después de mover, guardar y abrir.
+4. Crear, resolver y dejar sin resolver una referencia fuera de hoja. El estilo de continuidad no altera apertura/cierre de una red por sí mismo.
+5. Modificar una propiedad del perfil y confirmar que geometría semántica, IDs de puerto, funciones documentales y topología solo cambian en el alcance explícito elegido.
+6. Seleccionar/mover/eliminar un waypoint y probar undo/redo sin pérdida de endpoints. Eliminar un tramo de conexión requiere comando topológico confirmado; comprobar que solo se quita el edge seleccionado y que referencias, junctions y demás edges se conservan correctamente.
+7. Mantener A/B/C/N en redes independientes; nombres configurables conforme a su fuente, sin fusionar miembros por pertenecer a un bundle.
+8. Verificar por separado hidráulica, neumática, combustible y lubricación. Rechazar interfaces/dominios incompatibles; comprobar la leyenda de lubricación motor/APU contra su captura real sin heredar patrones hidráulicos.
+9. Verificar que estado gráfico, estado de conectividad, resultado operativo, fallo y animación se presentan de forma independiente. Sin modelo/entrada calculada no se muestra flujo/corriente/aceite/presión/temperatura ni corto como resultado real.
+10. Exportar SVG/PDF a varios zoom y escalas y verificar legibilidad contra los perfiles revisados. Abrir y guardar documentos `schemaVersion: 1` confirmando IDs, geometría, terminales, conexiones, junctions y hojas sin reclasificación automática.
+
+Antes de continuar con implementación, las cuatro imágenes originales deben adjuntarse o incorporarse en `referencias/` con nombres estables y su procedencia. Esta ADR permanece como PROPUESTA hasta una nueva revisión técnica y aprobación expresa.
 
 ## Rollback
 
