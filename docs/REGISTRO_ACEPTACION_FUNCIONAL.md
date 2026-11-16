@@ -246,3 +246,14 @@ Este registro separa estado de implementación, prueba automatizada y aceptació
 - **Fecha de aceptación:** pendiente.
 
 **Conflicto de identificadores:** algunas instrucciones recientes mencionan VEC-07 para el inspector recortado, pero el registro existente ya usa VEC-07 para alineación/distribución. Se conserva el identificador vigente: el inspector recortado sigue en **VEC-06** y **VEC-07** sigue siendo alineación/distribución. No se renumeran incidencias existentes.
+
+## CONN-01 — Especificación de conductores, tuberías y ductos
+
+- **Descripción:** separar representación gráfica/documental, topología/conectividad y comportamiento físico/operacional para líneas eléctricas y conducciones de fluidos; documentar clases, referencias, perfiles de patrón y transición compatible con enlaces JointJS existentes.
+- **Estado:** propuesta documentada en ADR-009; pendiente de revisión/aprobación del usuario. No implementada.
+- **Archivos afectados:** `docs/ADR-009-conductores-tuberias-ductos.md`, `docs/REGISTRO_ACEPTACION_FUNCIONAL.md`.
+- **Commit relacionado:** commit documental independiente de CONN-01; SHA en la entrega.
+- **Reproducción/revisión:** leer ADR-009; revisar inventario `dia.Link`/`WireConnection`, entidades propuestas, tabla de correspondencia R1–R4 y límites de fuentes para clases hidráulicas, neumáticas, combustible y lubricación.
+- **Resultado de pruebas:** no se ejecutaron pruebas de aplicación porque este incremento solo modifica documentos; se ejecutará `git diff --check`. ADR-009 registra las pruebas necesarias para la futura implementación.
+- **Referencias:** se inspeccionó la sección CABLEADO / CONDUCTORES y figuras embebidas de `referencias/SIMBOLOGÍA Y ESQUEMÁTICOS AERONÁUTICOS Rev1.docx`. La carpeta local no contiene cuatro imágenes separadas R1–R4; la tabla mapea cuatro convenciones documentadas y marca la verificación visual exacta pendiente. No se halló allí un patrón universal de tubería/ducto de fluidos.
+- **Fecha de aceptación:** pendiente.
