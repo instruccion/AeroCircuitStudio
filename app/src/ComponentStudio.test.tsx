@@ -62,12 +62,12 @@ describe('Estudio de Componentes', () => {
     expect(screen.getByLabelText('Ruta de navegación').textContent).toContain('Eléctrica / Interruptores')
     expect(screen.getByText('No hay símbolos asociados a la categoría «Interruptores».')).toBeTruthy()
     expect(screen.getByText(/se conserva en el inspector, pero no pertenece/)).toBeTruthy()
-    expect(document.querySelectorAll('.cs-list button')).toHaveLength(0)
+    expect(document.querySelectorAll('.cs-list .cs-list-symbol')).toHaveLength(0)
     expect(document.querySelector('.cs-inspector-heading strong')?.textContent).toBe('Fuente DC genérica')
 
     fireEvent.click(screen.getByRole('button', { name: /Todos los símbolos/ }))
     expect(screen.queryByLabelText('Ruta de navegación')).toBeNull()
-    expect(document.querySelectorAll('.cs-list button')).toHaveLength(12)
+    expect(document.querySelectorAll('.cs-list .cs-list-symbol')).toHaveLength(12)
   })
 
   it('filtra por membresía de categoría y mantiene la búsqueda dentro del filtro', () => {
@@ -82,12 +82,76 @@ describe('Estudio de Componentes', () => {
     fireEvent.click(screen.getAllByText('Categorías (6)')[0]!)
     fireEvent.click(screen.getByRole('button', { name: /Interruptores\s*1/ }))
 
-    expect(document.querySelectorAll('.cs-list button')).toHaveLength(1)
-    expect(screen.getByRole('button', { name: /Fuente DC genérica/ })).toBeTruthy()
+    expect(document.querySelectorAll('.cs-list .cs-list-symbol')).toHaveLength(1)
+    expect(document.querySelector('.cs-list .cs-list-symbol')?.textContent).toContain('Fuente DC genérica')
     expect(screen.queryByRole('button', { name: /Resistencia genérica/ })).toBeNull()
     fireEvent.change(screen.getByPlaceholderText('Buscar por nombre, código, dominio…'), { target: { value: 'Resistencia' } })
     expect(screen.getByText('No hay resultados para esta búsqueda en «Interruptores».')).toBeTruthy()
     expect(screen.getByLabelText('Ruta de navegación').textContent).toContain('Eléctrica / Interruptores')
+  })
+
+  it('asocia un símbolo existente desde una categoría, persiste, retira solo la membresía y conserva la definición maestra', () => {
+    const catalogBefore = localComponentRepository.load()
+    const sourceBefore = catalogBefore.components.find((item) => item.id === 'generic.spst-switch') ?? catalogBefore.components.find((item) => currentRevision(item).code === 'SPST-SWITCH')!
+    const sourceSnapshot = structuredClone(sourceBefore)
+    const { unmount } = render(<ComponentStudio onBack={() => undefined}/> )
+    fireEvent.click(screen.getAllByText('Categorías (6)')[0]!)
+    fireEvent.click(screen.getByRole('button', { name: /Interruptores\s*0/ }))
+    fireEvent.click(screen.getByRole('button', { name: '＋ Asociar símbolo' }))
+    expect(screen.getByRole('dialog', { name: 'Asociar símbolos existentes' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Buscar por nombre o código'), { target: { value: 'SPST-SWITCH' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /SPST-SWITCH/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar asociación' }))
+
+    expect(document.querySelectorAll('.cs-list .cs-list-symbol')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: /SPST-SWITCH/ })).toBeTruthy()
+    expect(localLibraryRepository.load().memberships).toContainEqual({ symbolDefinitionId: sourceSnapshot.id, libraryId: 'library-electrical', categoryId: 'library-electrical:1' })
+    expect(localStorage.getItem(CATALOG_STORAGE_KEY)).toBeNull()
+    expect(localComponentRepository.load().components.find((item) => item.id === sourceSnapshot.id)).toEqual(sourceSnapshot)
+
+    unmount()
+    render(<ComponentStudio onBack={() => undefined}/> )
+    fireEvent.click(screen.getAllByText('Categorías (6)')[0]!)
+    fireEvent.click(screen.getByRole('button', { name: /Interruptores\s*1/ }))
+    expect(document.querySelectorAll('.cs-list .cs-list-symbol')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Retirar Interruptor SPST genérico de Interruptores' }))
+    expect(screen.getByText('No hay símbolos asociados a la categoría «Interruptores».')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Todos los símbolos/ }))
+    expect(document.querySelectorAll('.cs-list .cs-list-symbol')).toHaveLength(12)
+    expect(localComponentRepository.load().components).toEqual(catalogBefore.components)
+    expect(localLibraryRepository.load().memberships).toEqual([])
+  })
+
+  it('permite iniciar la misma asociación desde Ubicación en bibliotecas de la ficha', () => {
+    render(<ComponentStudio onBack={() => undefined}/> )
+    fireEvent.click(screen.getByRole('button', { name: /SPST-SWITCH/ }))
+    expect(screen.getByLabelText('Ubicación en bibliotecas')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '＋ Asociar a biblioteca' }))
+    expect(screen.getByRole('dialog', { name: 'Asociar símbolos existentes' })).toBeTruthy()
+    expect((screen.getByRole('checkbox', { name: /SPST-SWITCH/ }) as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByLabelText('Biblioteca de destino')).toBeTruthy()
+    expect(screen.getByLabelText('Categoría de destino')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(localLibraryRepository.load().memberships).toEqual([])
+
+    fireEvent.click(screen.getByRole('button', { name: '＋ Asociar a biblioteca' }))
+    fireEvent.change(screen.getByLabelText('Categoría de destino'), { target: { value: 'library-electrical:1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar asociación' }))
+    fireEvent.click(screen.getByRole('button', { name: '＋ Asociar a biblioteca' }))
+    fireEvent.change(screen.getByLabelText('Categoría de destino'), { target: { value: 'library-electrical:2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar asociación' }))
+    fireEvent.click(screen.getByRole('button', { name: '＋ Asociar a biblioteca' }))
+    fireEvent.change(screen.getByLabelText('Biblioteca de destino'), { target: { value: 'library-electronic' } })
+    fireEvent.change(screen.getByLabelText('Categoría de destino'), { target: { value: 'library-electronic:2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar asociación' }))
+    const memberships = localLibraryRepository.load().memberships
+    expect(memberships).toHaveLength(3)
+    expect(new Set(memberships.map((membership) => membership.symbolDefinitionId))).toEqual(new Set(['spst-switch']))
+    expect(memberships.map((membership) => membership.categoryId)).toEqual(['library-electrical:1', 'library-electrical:2', 'library-electronic:2'])
+    expect(Array.from(document.querySelectorAll('.cs-location-row span')).map((node) => node.textContent)).toEqual([
+      'Eléctrica / Interruptores', 'Eléctrica / Relés', 'Electrónica / Resistencias',
+    ])
   })
 
   it('presenta el catálogo genérico y permite crear una definición en borrador', () => {

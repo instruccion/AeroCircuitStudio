@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CATALOG_STORAGE_KEY } from './catalog'
-import { assertValidLibraryRegistry, createLibrary, DEFAULT_LIBRARY_REGISTRY, LIBRARY_REGISTRY_STORAGE_KEY, localLibraryRepository, renameLibrary } from './libraries'
+import { addLibraryMemberships, assertValidLibraryRegistry, createLibrary, DEFAULT_LIBRARY_REGISTRY, LIBRARY_REGISTRY_STORAGE_KEY, localLibraryRepository, removeLibraryMembership, renameLibrary } from './libraries'
 
 beforeEach(() => localStorage.clear())
 afterEach(() => localStorage.clear())
@@ -40,6 +40,42 @@ describe('registro organizativo de bibliotecas', () => {
     invalid.categories[0]!.libraryId = 'missing-library'
     expect(() => assertValidLibraryRegistry(invalid)).toThrow(/Biblioteca inexistente/)
     expect(() => assertValidLibraryRegistry({ ...DEFAULT_LIBRARY_REGISTRY, schemaVersion: 2 })).toThrow(/versión/)
+  })
+
+  it('permite varias categorías por símbolo en una biblioteca, rechaza duplicados exactos y conserva membresías antiguas sin categoría', () => {
+    const registry = structuredClone(DEFAULT_LIBRARY_REGISTRY)
+    const firstCategory = registry.categories.find((item) => item.name === 'Interruptores')!
+    const secondCategory = registry.categories.find((item) => item.name === 'Relés')!
+    const otherLibraryCategory = registry.categories.find((item) => item.libraryId === 'library-electronic')!
+    const memberships = [
+      { symbolDefinitionId: 'switch-master', libraryId: firstCategory.libraryId, categoryId: firstCategory.id },
+      { symbolDefinitionId: 'switch-master', libraryId: secondCategory.libraryId, categoryId: secondCategory.id },
+      { symbolDefinitionId: 'switch-master', libraryId: otherLibraryCategory.libraryId, categoryId: otherLibraryCategory.id },
+      { symbolDefinitionId: 'legacy-master', libraryId: firstCategory.libraryId, categoryId: null },
+    ]
+    expect(() => assertValidLibraryRegistry({ ...registry, memberships }, new Set(['switch-master', 'legacy-master']))).not.toThrow()
+    expect(() => assertValidLibraryRegistry({ ...registry, memberships: [...memberships, memberships[0]!] })).toThrow(/duplicada/)
+    expect(() => assertValidLibraryRegistry({ ...registry, memberships }, new Set(['switch-master']))).toThrow(/Símbolo maestro inexistente/)
+  })
+
+  it('asocia por IDs existentes sin duplicar y retira solo la categoría solicitada', () => {
+    const registry = structuredClone(DEFAULT_LIBRARY_REGISTRY)
+    const interruptors = registry.categories.find((item) => item.name === 'Interruptores')!
+    const relays = registry.categories.find((item) => item.name === 'Relés')!
+    const validSymbols = new Set(['generic.switch', 'other.master'])
+    const first = { symbolDefinitionId: 'generic.switch', libraryId: interruptors.libraryId, categoryId: interruptors.id }
+    const second = { symbolDefinitionId: 'generic.switch', libraryId: relays.libraryId, categoryId: relays.id }
+    const associated = addLibraryMemberships(registry, [first], validSymbols)
+    const noDuplicate = addLibraryMemberships(associated, [first], validSymbols)
+    const multiCategory = addLibraryMemberships(noDuplicate, [second], validSymbols)
+
+    expect(noDuplicate.memberships).toHaveLength(1)
+    expect(multiCategory.memberships).toEqual([first, second])
+    expect(() => addLibraryMemberships(registry, [{ ...first, symbolDefinitionId: 'missing-master' }], validSymbols)).toThrow(/inexistente/)
+    const removed = removeLibraryMembership(multiCategory, first)
+    expect(removed.memberships).toEqual([second])
+    expect(removed.libraries).toEqual(registry.libraries)
+    expect(removed.categories).toEqual(registry.categories)
   })
 
   it('rechaza un registro local inválido sin sobrescribir los datos recuperados', () => {

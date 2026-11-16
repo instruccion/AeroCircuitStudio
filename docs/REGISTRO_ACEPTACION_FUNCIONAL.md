@@ -38,21 +38,21 @@ Este registro separa estado de implementación, prueba automatizada y aceptació
 ### LIB-07 — Navegar y filtrar por categoría/subcategoría
 
 - **Descripción:** seleccionar una categoría, verla resaltada, consultar su ruta y filtrar símbolos por `LibraryMembership.categoryId`, sin reclasificar definiciones.
-- **Estado:** implementación local y pruebas automatizadas completadas; pendiente de aceptación manual en Chrome.
+- **Estado:** ACEPTADA por el usuario — 4/4 pruebas en Chrome.
 - **Archivos afectados:** `app/src/ComponentStudio.tsx`, `app/src/ComponentStudio.css`, `app/src/ComponentStudio.test.tsx`.
-- **Commit relacionado:** incremento de navegación por categorías; SHA indicado en la entrega de esta tarea.
+- **Commit relacionado:** `cba3e36cf9b4d737a2b4e7bad660536e5594462a`.
 - **Reproducción:** Biblioteca de Componentes → desplegar Eléctrica → seleccionar Interruptores → verificar selección, ruta `Eléctrica / Interruptores` y estado vacío → Todos los símbolos → verificar 12 componentes.
-- **Resultado de pruebas:** 129 pruebas automatizadas pasan; build, lint y `git diff --check` pasan. El filtro con una membresía de prueba y su interacción con la búsqueda también están cubiertos. En Chrome independiente, el recorrido por Interruptores mostró la ruta, estado vacío y selección conservada; al volver a Todos los símbolos se observaron 12 elementos. Captura: `%TEMP%\AeroCircuitStudio-LIB07-Chrome.png`. La aceptación manual del usuario sigue pendiente.
-- **Fecha de aceptación:** no aceptada por el usuario.
+- **Resultado de pruebas:** aceptación manual informada por el usuario: 4/4. Las pruebas automatizadas cubren selección, ruta, estado vacío, filtro con membresía y búsqueda activa.
+- **Fecha de aceptación:** 2026-11-15.
 
 ### LIB-03 — Asociar símbolo maestro a biblioteca/categoría
 
 - **Descripción:** crear una membresía organizativa sin duplicar ni modificar la identidad maestra.
-- **Estado:** pendiente.
-- **Archivos afectados:** `app/src/component-catalog/libraries.ts` contiene el contrato; interfaz y operaciones no implementadas.
-- **Commit relacionado:** ninguno.
+- **Estado:** implementado y probado automáticamente; aceptación manual del usuario pendiente.
+- **Archivos afectados:** `app/src/component-catalog/libraries.ts`, `app/src/component-catalog/libraries.test.ts`, `app/src/ComponentStudio.tsx`, `app/src/ComponentStudio.test.tsx`, `app/src/ComponentStudio.css`.
+- **Commit relacionado:** commit L2.3 indicado en la entrega.
 - **Reproducción:** seleccionar un símbolo sin clasificar y asociarlo a una biblioteca/categoría.
-- **Resultado de pruebas:** solo se valida estructuralmente el tipo de asociación; no existe flujo UI ni prueba de creación.
+- **Resultado de pruebas:** pruebas de modelo y UI cubren asociación desde categoría/ficha, búsqueda por código, persistencia, retiro, validación de IDs existentes y que el catálogo maestro no se escriba ni altere. Chrome y aceptación del usuario quedan pendientes.
 - **Fecha de aceptación:** no aceptada por el usuario.
 
 ### LIB-04 — Mover símbolo entre bibliotecas
@@ -68,11 +68,11 @@ Este registro separa estado de implementación, prueba automatizada y aceptació
 ### LIB-05 — Membresías múltiples y retirada de asociación
 
 - **Descripción:** asociar la misma definición a varias bibliotecas y retirar una membresía sin borrar la definición ni las demás asociaciones.
-- **Estado:** pendiente.
-- **Archivos afectados:** contrato `LibraryMembership` en `app/src/component-catalog/libraries.ts`; operaciones no implementadas.
-- **Commit relacionado:** ninguno.
+- **Estado:** implementado y probado automáticamente; aceptación manual del usuario pendiente.
+- **Archivos afectados:** `app/src/component-catalog/libraries.ts`, `app/src/component-catalog/libraries.test.ts`, `app/src/ComponentStudio.tsx`, `app/src/ComponentStudio.test.tsx`, `app/src/ComponentStudio.css`.
+- **Commit relacionado:** commit L2.3 indicado en la entrega.
 - **Reproducción:** asociar un símbolo a dos bibliotecas, retirar una y verificar que sigue disponible en la otra y en Todos los símbolos.
-- **Resultado de pruebas:** no ejecutadas; el registro L2.1 inicia con cero membresías.
+- **Resultado de pruebas:** modelo y UI prueban el mismo símbolo en varias categorías de una biblioteca y otra biblioteca, no duplicar la misma terna y retirar solo la membresía elegida sin borrar la definición. Chrome y aceptación del usuario quedan pendientes.
 - **Fecha de aceptación:** no aceptada por el usuario.
 
 ### LIB-06 — Editar, duplicar y archivar con seguridad referencial
@@ -176,3 +176,13 @@ Este registro separa estado de implementación, prueba automatizada y aceptació
 - **Reproducción:** abrir Más acciones, activar una opción, cerrar con Escape/fuera y repetir con ventana estrecha.
 - **Resultado de pruebas:** tests DOM cubren apertura/cierre, comandos y cálculo de posición; prueba visual Chrome no registrada como aceptada.
 - **Fecha de aceptación:** no aceptada por el usuario.
+
+## L2.3 — Asociación y retirada de símbolos en categorías
+
+**Alcance:** desde una categoría se pueden asociar uno o varios símbolos existentes buscando por nombre/código, revisar miniatura y confirmar o cancelar. La ficha del símbolo también permite asociarlo a bibliotecas/categorías y consultar sus ubicaciones. Retirar quita solo la membresía exacta, no la definición maestra ni sus demás ubicaciones. `LibraryMembership` se identifica por símbolo maestro + biblioteca + categoría; asociaciones en destinos distintos están permitidas, los duplicados exactos no.
+
+**Integridad:** las operaciones escriben exclusivamente el registro organizativo independiente. Se valida el ID del símbolo contra el catálogo. No se modifican ComponentRecord/ComponentRevision, terminales, geometría, estados, instancias CAD ni conexiones. Se conserva compatibilidad con membresías previas sin categoría.
+
+**Automated gate:** `npm test -- --run` — 133 pruebas en 20 archivos; focalizadas — 22 pruebas; build y lint pasan. El navegador independiente confirmó asociación, persistencia tras recarga, retirada y disponibilidad en Todos los símbolos. Catálogo maestro intacto; captura final `%TEMP%\AeroCircuitStudio-L23-Chrome.png`. La aceptación manual del usuario sigue pendiente; SHA indicado en la entrega.
+
+**Siguiente diseño, no implementado:** la futura clasificación permitirá seleccionar independientemente niveles 1, 2 y 3; «Todos» equivale a los tres y subconjuntos como 1+3 son válidos. Una identidad maestra podrá reutilizar una representación común o tener representaciones específicas, pero solo se declarará específica si su geometría existe. La clasificación no cambiará identidad/revisión. CAD permitirá mezclar niveles en una hoja y cada instancia registrará la representación elegida; el nivel del documento y ATA no filtrarán obligatoriamente símbolos. Revisar ADR-003 con ADR-008 al especificar esa fase. L2.3 no implementa niveles.

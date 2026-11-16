@@ -56,7 +56,7 @@ function expectText(value: unknown, message: string, maxLength = 200): asserts v
   if (typeof value !== 'string' || !value.trim() || value.length > maxLength) throw new Error(message)
 }
 
-export function assertValidLibraryRegistry(value: unknown): asserts value is LibraryRegistry {
+export function assertValidLibraryRegistry(value: unknown, knownSymbolDefinitionIds?: ReadonlySet<string>): asserts value is LibraryRegistry {
   expectRecord(value, 'El registro de bibliotecas debe ser un objeto JSON.')
   if (value.schemaVersion !== 1 || !Array.isArray(value.libraries) || !Array.isArray(value.categories) || !Array.isArray(value.memberships)) {
     throw new Error('El registro de bibliotecas tiene una versión o estructura no compatible.')
@@ -106,15 +106,35 @@ export function assertValidLibraryRegistry(value: unknown): asserts value is Lib
     expectText(item.symbolDefinitionId, 'Cada asociación requiere un ID de símbolo.')
     expectText(item.libraryId, 'Cada asociación requiere un ID de biblioteca.')
     if (item.categoryId !== null && typeof item.categoryId !== 'string') throw new Error('La categoría de asociación no es válida.')
+    if (knownSymbolDefinitionIds && !knownSymbolDefinitionIds.has(item.symbolDefinitionId)) throw new Error(`Símbolo maestro inexistente en asociación: ${item.symbolDefinitionId}.`)
     if (!libraryIds.has(item.libraryId)) throw new Error(`Biblioteca inexistente en asociación de ${item.symbolDefinitionId}.`)
     if (item.categoryId !== null) {
       const category = value.categories.find((candidate) => candidate.id === item.categoryId)
       if (!category || category.libraryId !== item.libraryId) throw new Error(`Categoría incompatible en asociación de ${item.symbolDefinitionId}.`)
     }
-    const key = `${item.symbolDefinitionId}\u0000${item.libraryId}`
-    if (membershipKeys.has(key)) throw new Error(`Asociación de biblioteca duplicada para ${item.symbolDefinitionId}.`)
+    const key = `${item.symbolDefinitionId}\u0000${item.libraryId}\u0000${item.categoryId ?? ''}`
+    if (membershipKeys.has(key)) throw new Error(`Asociación de biblioteca/categoría duplicada para ${item.symbolDefinitionId}.`)
     membershipKeys.add(key)
   }
+}
+
+function membershipKey(item: LibraryMembership): string {
+  return `${item.symbolDefinitionId}\u0000${item.libraryId}\u0000${item.categoryId ?? ''}`
+}
+
+export function addLibraryMemberships(registry: LibraryRegistry, memberships: LibraryMembership[], knownSymbolDefinitionIds: ReadonlySet<string>): LibraryRegistry {
+  const existing = new Set(registry.memberships.map(membershipKey))
+  const additions = memberships.filter((membership) => !existing.has(membershipKey(membership)))
+  const next: LibraryRegistry = { ...registry, memberships: [...registry.memberships, ...additions] }
+  assertValidLibraryRegistry(next, knownSymbolDefinitionIds)
+  return next
+}
+
+export function removeLibraryMembership(registry: LibraryRegistry, membership: LibraryMembership): LibraryRegistry {
+  const key = membershipKey(membership)
+  const next: LibraryRegistry = { ...registry, memberships: registry.memberships.filter((item) => membershipKey(item) !== key) }
+  assertValidLibraryRegistry(next)
+  return next
 }
 
 export function createLibrary(registry: LibraryRegistry, name: string, description: string): LibraryRegistry {
@@ -138,16 +158,16 @@ export function renameLibrary(registry: LibraryRegistry, libraryId: string, name
 }
 
 export const localLibraryRepository = {
-  load(): LibraryRegistry {
+  load(knownSymbolDefinitionIds?: ReadonlySet<string>): LibraryRegistry {
     const raw = localStorage.getItem(LIBRARY_REGISTRY_STORAGE_KEY)
     if (raw === null) return structuredClone(DEFAULT_LIBRARY_REGISTRY)
     let parsed: unknown
     try { parsed = JSON.parse(raw) } catch { throw new Error('El registro local de bibliotecas contiene JSON dañado; no se sobrescribió.') }
-    assertValidLibraryRegistry(parsed)
+    assertValidLibraryRegistry(parsed, knownSymbolDefinitionIds)
     return parsed
   },
-  save(registry: LibraryRegistry): void {
-    assertValidLibraryRegistry(registry)
+  save(registry: LibraryRegistry, knownSymbolDefinitionIds?: ReadonlySet<string>): void {
+    assertValidLibraryRegistry(registry, knownSymbolDefinitionIds)
     localStorage.setItem(LIBRARY_REGISTRY_STORAGE_KEY, JSON.stringify(registry, null, 2))
     window.dispatchEvent(new CustomEvent(LIBRARY_REGISTRY_UPDATED_EVENT))
   },
