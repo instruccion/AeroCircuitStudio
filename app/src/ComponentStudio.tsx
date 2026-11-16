@@ -13,7 +13,7 @@ import { appendGraphicRepresentation, replaceGraphicRepresentation } from './com
 import { groupPathForChild } from './component-catalog/vector-groups'
 import { DEFAULT_GRAPHIC_STROKE, splitSvgSubpaths, svgDashArray } from './component-catalog/vector-geometry'
 import { createLibrary, DEFAULT_LIBRARY_REGISTRY, localLibraryRepository, renameLibrary } from './component-catalog/libraries'
-import type { LibraryRegistry } from './component-catalog/libraries'
+import type { LibraryCategory, LibraryRegistry } from './component-catalog/libraries'
 import './ComponentStudio.css'
 
 const tabs = ['Identificación', 'Símbolo', 'Terminales', 'Características', 'Estados y posiciones', 'Comportamiento', 'Fallas', 'Validación'] as const
@@ -40,6 +40,17 @@ function SymbolThumbnail({ symbol }: { symbol: SymbolDefinition }) {
 function makeEmpty(id: string): ComponentRecord {
   const revision: ComponentRevision = { revisionId: `${id}@0.1.0`, revision: 1, version: '0.1.0', createdAt: new Date().toISOString(), lifecycle: 'draft', code: id.toUpperCase().replaceAll('.', '-'), name: 'Componente nuevo', family: 'Sin clasificar', domains: ['electrical_power'], ata: [], manufacturer: null, manufacturerReference: null, symbol: freshSymbol(), symbolVariants: [], ports: [], parameters: [], behavior: { modelId: null, version: null, kind: 'unknown', states: [], commands: [], observations: [], validation: 'unknown' }, failures: [], applicability: [], validation: { graphics: 'draft', connectivity: 'draft', physics: 'unknown', references: [] }, reviewWorkflow: { stage: 'draft', tester: null, reviewer: null, approver: null, evidence: [], externalApproval: 'none' } }
   return { id, currentRevisionId: revision.revisionId, revisions: [revision] }
+}
+function getLibraryCategoryPath(registry: LibraryRegistry, category: LibraryCategory): string {
+  const names: string[] = []
+  let current: LibraryCategory | undefined = category
+  while (current) {
+    names.unshift(current.name)
+    const parentId: string | null = current.parentId
+    current = parentId ? registry.categories.find((item) => item.id === parentId) : undefined
+  }
+  const libraryName = registry.libraries.find((item) => item.id === category.libraryId)?.name
+  return [libraryName, ...names].filter(Boolean).join(' / ')
 }
 function uid(prefix: string) { return `${prefix}-${crypto.randomUUID().slice(0, 8)}` }
 function readInitialCatalog() { try { return { catalog: localComponentRepository.load(), error: null as string | null } } catch (error) { return { catalog: structuredClone(DEFAULT_CATALOG), error: error instanceof Error ? error.message : 'El catálogo local no se pudo validar; importa una copia correcta antes de guardar.' } } }
@@ -122,6 +133,7 @@ export default function ComponentStudio({ onBack }: { onBack: () => void }) {
   const [libraryRegistryError] = useState<string | null>(initialLibraries.error)
   const [selectedId, setSelectedId] = useState(catalog.components[0]?.id ?? '')
   const [selectedLibraryId, setSelectedLibraryId] = useState('all')
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('Identificación')
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState(initialCatalog.error ? `Catálogo local no válido: ${initialCatalog.error}` : 'Biblioteca local · cambios pendientes')
@@ -138,16 +150,21 @@ export default function ComponentStudio({ onBack }: { onBack: () => void }) {
   const filtered = useMemo(() => catalog.components.filter((record) => {
     const revision = currentRevision(record)
     const memberships = libraryRegistry.memberships.filter((membership) => membership.symbolDefinitionId === record.id)
-    const selected = selectedLibraryId === 'all' || (selectedLibraryId === 'unclassified' ? memberships.length === 0 : memberships.some((membership) => membership.libraryId === selectedLibraryId))
+    const selected = selectedCategoryId !== null
+      ? memberships.some((membership) => membership.categoryId === selectedCategoryId)
+      : selectedLibraryId === 'all' || (selectedLibraryId === 'unclassified' ? memberships.length === 0 : memberships.some((membership) => membership.libraryId === selectedLibraryId))
     return selected && `${revision.name} ${revision.code} ${revision.family} ${revision.domains.map((item) => labels[item]).join(' ')}`.toLowerCase().includes(query.toLowerCase())
-  }), [catalog, libraryRegistry, query, selectedLibraryId])
+  }), [catalog, libraryRegistry, query, selectedLibraryId, selectedCategoryId])
   const record = catalog.components.find((item) => item.id === selectedId) ?? filtered[0]
   const revision = record ? currentRevision(record) : null
   const editorSymbol = revision && editorVisualState !== 'base' ? revision.stateVariants?.find((variant) => variant.stateId === editorVisualState)?.symbol ?? { ...structuredClone(revision.symbol), path: '', pathSubpaths: [], primitives: [], portPositions: {} } : revision?.symbol
   const selectedLevel = revision?.symbol.level ?? 3
   const activeLibraries = libraryRegistry.libraries.filter((item) => item.status === 'active').sort((a, b) => a.order - b.order)
   const selectedLibrary = libraryRegistry.libraries.find((item) => item.id === selectedLibraryId)
+  const selectedCategory = libraryRegistry.categories.find((item) => item.id === selectedCategoryId)
+  const selectedCategoryPath = selectedCategory ? getLibraryCategoryPath(libraryRegistry, selectedCategory) : null
   const countInLibrary = (libraryId: string) => catalog.components.filter((component) => libraryRegistry.memberships.some((membership) => membership.symbolDefinitionId === component.id && membership.libraryId === libraryId)).length
+  const countInCategory = (categoryId: string) => catalog.components.filter((component) => libraryRegistry.memberships.some((membership) => membership.symbolDefinitionId === component.id && membership.categoryId === categoryId)).length
   const unclassifiedCount = catalog.components.filter((component) => !libraryRegistry.memberships.some((membership) => membership.symbolDefinitionId === component.id)).length
   const update = (fn: (item: ComponentRevision) => ComponentRevision) => {
     if (!record || !revision) return
@@ -177,7 +194,7 @@ export default function ComponentStudio({ onBack }: { onBack: () => void }) {
       setLibraryNotice('Biblioteca guardada en este navegador; su ID y las definiciones de símbolos se conservan.')
     } catch (error) { setLibraryNotice(error instanceof Error ? error.message : 'No se pudo guardar la biblioteca.') }
   }
-  const beginCreateLibrary = () => { if (libraryRegistryError) return; setLibraryName(''); setLibraryDescription(''); setLibraryForm({ libraryId: null }) }
+  const beginCreateLibrary = () => { if (libraryRegistryError) return; setSelectedCategoryId(null); setLibraryName(''); setLibraryDescription(''); setLibraryForm({ libraryId: null }) }
   const beginRenameLibrary = (libraryId: string) => {
     if (libraryRegistryError) return
     const library = libraryRegistry.libraries.find((item) => item.id === libraryId)
@@ -286,16 +303,21 @@ export default function ComponentStudio({ onBack }: { onBack: () => void }) {
         <input className="cs-search" placeholder="Buscar por nombre, código, dominio…" value={query} onChange={(event) => setQuery(event.target.value)}/>
         <nav className="cs-library-navigation" aria-label="Bibliotecas y filtros">
           <div className="cs-library-shortcuts">
-            <button aria-pressed={selectedLibraryId === 'all'} onClick={() => setSelectedLibraryId('all')}>Todos los símbolos <b>{catalog.components.length}</b></button>
-            <button aria-pressed={selectedLibraryId === 'unclassified'} onClick={() => setSelectedLibraryId('unclassified')}>Sin clasificar <b>{unclassifiedCount}</b></button>
+            <button aria-pressed={selectedLibraryId === 'all' && selectedCategoryId === null} onClick={() => { setSelectedLibraryId('all'); setSelectedCategoryId(null) }}>Todos los símbolos <b>{catalog.components.length}</b></button>
+            <button aria-pressed={selectedLibraryId === 'unclassified' && selectedCategoryId === null} onClick={() => { setSelectedLibraryId('unclassified'); setSelectedCategoryId(null) }}>Sin clasificar <b>{unclassifiedCount}</b></button>
           </div>
           <div className="cs-library-tree-heading">Bibliotecas</div>
           <div className="cs-library-tree">
             {activeLibraries.map((library) => {
               const categories = libraryRegistry.categories.filter((item) => item.libraryId === library.id).sort((a, b) => a.order - b.order)
               return <section key={library.id} className="cs-library-tree-item">
-                <button className="cs-library-select" aria-pressed={selectedLibraryId === library.id} onClick={() => setSelectedLibraryId(library.id)}><span>▸</span>{library.name}<b>{countInLibrary(library.id)}</b></button>
-                <details><summary>Categorías ({categories.length})</summary><ul>{categories.map((category) => <li key={category.id}>{category.name}</li>)}</ul></details>
+                <button className="cs-library-select" aria-pressed={selectedLibraryId === library.id && selectedCategoryId === null} onClick={() => { setSelectedLibraryId(library.id); setSelectedCategoryId(null) }}><span>▸</span>{library.name}<b>{countInLibrary(library.id)}</b></button>
+                <details open={selectedCategory?.libraryId === library.id}><summary>Categorías ({categories.length})</summary><div className="cs-category-list">{categories.map((category) => {
+                  let depth = 0
+                  let parentId = category.parentId
+                  while (parentId) { depth += 1; parentId = libraryRegistry.categories.find((item) => item.id === parentId)?.parentId ?? null }
+                  return <button key={category.id} type="button" className="cs-category-select" style={{ marginLeft: `${depth * 10}px` }} aria-pressed={selectedCategoryId === category.id} onClick={() => { setSelectedLibraryId(library.id); setSelectedCategoryId(category.id) }}>{category.name}<b>{countInCategory(category.id)}</b></button>
+                })}</div></details>
               </section>
             })}
           </div>
@@ -312,9 +334,10 @@ export default function ComponentStudio({ onBack }: { onBack: () => void }) {
           </form>}
           <p className="cs-library-notice" role="status">{libraryNotice}</p>
         </nav>
-        <div className="cs-list" aria-label={selectedLibraryId === 'all' ? 'Todos los símbolos' : selectedLibraryId === 'unclassified' ? 'Símbolos sin clasificar' : `Símbolos de ${selectedLibrary?.name ?? 'biblioteca'}`}>
+        <div className="cs-list" aria-label={selectedCategoryPath ? `Símbolos de ${selectedCategoryPath}` : selectedLibraryId === 'all' ? 'Todos los símbolos' : selectedLibraryId === 'unclassified' ? 'Símbolos sin clasificar' : `Símbolos de ${selectedLibrary?.name ?? 'biblioteca'}`}>
+          {selectedCategoryPath && <div className="cs-library-breadcrumb" aria-label="Ruta de navegación"><span>Ruta</span> {selectedCategoryPath}</div>}
           {filtered.map((item) => { const rev = currentRevision(item); return <button key={item.id} className={item.id === record.id ? 'selected' : ''} onClick={() => { setSelectedId(item.id); setEditorVisualState('base') }}><SymbolThumbnail symbol={rev.symbol}/><span>{rev.name}<small>{rev.code} · {rev.domains.map((d) => labels[d]).join(', ')}</small></span><i>{rev.lifecycle === 'draft' ? 'BORRADOR' : rev.lifecycle}</i></button>})}
-          {filtered.length === 0 && <p className="cs-library-empty">{selectedLibraryId === 'all' ? 'No hay resultados para esta búsqueda.' : selectedLibraryId === 'unclassified' ? 'No hay símbolos sin clasificar.' : 'No hay símbolos asociados a esta biblioteca. Los componentes existentes permanecen en Todos los símbolos y Sin clasificar.'}</p>}
+          {filtered.length === 0 && <><p className="cs-library-empty">{selectedCategory ? countInCategory(selectedCategory.id) === 0 ? `No hay símbolos asociados a la categoría «${selectedCategory.name}».` : `No hay resultados para esta búsqueda en «${selectedCategory.name}».` : selectedLibraryId === 'all' ? 'No hay resultados para esta búsqueda.' : selectedLibraryId === 'unclassified' ? 'No hay símbolos sin clasificar.' : 'No hay símbolos asociados a esta biblioteca. Los componentes existentes permanecen en Todos los símbolos y Sin clasificar.'}</p>{selectedCategory && countInCategory(selectedCategory.id) === 0 && record && !libraryRegistry.memberships.some((membership) => membership.symbolDefinitionId === record.id && membership.categoryId === selectedCategory.id) && <p className="cs-library-notice">El componente maestro seleccionado se conserva en el inspector, pero no pertenece a esta categoría.</p>}</>}
         </div>
         <div className="cs-library-footer">Los elementos genéricos no están aprobados para instalación.</div>
       </aside>

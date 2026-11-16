@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import ComponentStudio from './ComponentStudio'
 import { CATALOG_STORAGE_KEY, currentRevision, localComponentRepository } from './component-catalog/catalog'
-import { LIBRARY_REGISTRY_STORAGE_KEY } from './component-catalog/libraries'
+import { DEFAULT_LIBRARY_REGISTRY, LIBRARY_REGISTRY_STORAGE_KEY, localLibraryRepository } from './component-catalog/libraries'
 import { COMPONENT_LAB_STORAGE_KEY } from './component-lab/lab'
 
 beforeEach(() => localStorage.clear())
@@ -50,6 +50,44 @@ describe('Estudio de Componentes', () => {
     expect(screen.getByRole('status').textContent).toContain('no compatible')
     expect((screen.getByRole('button', { name: '＋ Nueva biblioteca' }) as HTMLButtonElement).disabled).toBe(true)
     expect(localStorage.getItem(LIBRARY_REGISTRY_STORAGE_KEY)).toBe(raw)
+  })
+
+  it('navega a una categoría vacía, muestra la ruta y conserva el componente seleccionado fuera del filtro', () => {
+    render(<ComponentStudio onBack={() => undefined}/> )
+    fireEvent.click(screen.getAllByText('Categorías (6)')[0]!)
+    const category = screen.getByRole('button', { name: /Interruptores\s*0/ })
+    fireEvent.click(category)
+
+    expect(category.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByLabelText('Ruta de navegación').textContent).toContain('Eléctrica / Interruptores')
+    expect(screen.getByText('No hay símbolos asociados a la categoría «Interruptores».')).toBeTruthy()
+    expect(screen.getByText(/se conserva en el inspector, pero no pertenece/)).toBeTruthy()
+    expect(document.querySelectorAll('.cs-list button')).toHaveLength(0)
+    expect(document.querySelector('.cs-inspector-heading strong')?.textContent).toBe('Fuente DC genérica')
+
+    fireEvent.click(screen.getByRole('button', { name: /Todos los símbolos/ }))
+    expect(screen.queryByLabelText('Ruta de navegación')).toBeNull()
+    expect(document.querySelectorAll('.cs-list button')).toHaveLength(12)
+  })
+
+  it('filtra por membresía de categoría y mantiene la búsqueda dentro del filtro', () => {
+    const electricalLibraryId = 'library-electrical'
+    const switchesCategoryId = `${electricalLibraryId}:1`
+    const relayCategoryId = `${electricalLibraryId}:2`
+    localLibraryRepository.save({ ...structuredClone(DEFAULT_LIBRARY_REGISTRY), memberships: [
+      { symbolDefinitionId: 'generic.dc-source', libraryId: electricalLibraryId, categoryId: switchesCategoryId },
+      { symbolDefinitionId: 'resistor', libraryId: electricalLibraryId, categoryId: relayCategoryId },
+    ] })
+    render(<ComponentStudio onBack={() => undefined}/> )
+    fireEvent.click(screen.getAllByText('Categorías (6)')[0]!)
+    fireEvent.click(screen.getByRole('button', { name: /Interruptores\s*1/ }))
+
+    expect(document.querySelectorAll('.cs-list button')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: /Fuente DC genérica/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Resistencia genérica/ })).toBeNull()
+    fireEvent.change(screen.getByPlaceholderText('Buscar por nombre, código, dominio…'), { target: { value: 'Resistencia' } })
+    expect(screen.getByText('No hay resultados para esta búsqueda en «Interruptores».')).toBeTruthy()
+    expect(screen.getByLabelText('Ruta de navegación').textContent).toContain('Eléctrica / Interruptores')
   })
 
   it('presenta el catálogo genérico y permite crear una definición en borrador', () => {

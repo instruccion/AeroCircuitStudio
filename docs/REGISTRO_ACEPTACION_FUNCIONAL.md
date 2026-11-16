@@ -7,12 +7,23 @@ Este registro separa estado de implementación, prueba automatizada y aceptació
 ### LIB-01 — Crear, renombrar y persistir bibliotecas
 
 - **Descripción:** crear una biblioteca con nombre/descripción, renombrarla sin cambiar su ID y conservarla al reabrir la aplicación.
-- **Estado:** probado automáticamente; aceptación manual del usuario pendiente.
+- **Estado:** rechazada por el usuario (0/5); revalidación del entorno confirma que L2.1 está visible en la instancia Chrome independiente actual. La aceptación del flujo completo sigue pendiente.
 - **Archivos afectados:** `app/src/component-catalog/libraries.ts`, `app/src/component-catalog/libraries.test.ts`, `app/src/ComponentStudio.tsx`, `app/src/ComponentStudio.test.tsx`, `app/src/ComponentStudio.css`.
 - **Commit relacionado:** `6d5b79d` (`feat(libraries): implement L2.1 independent library registry`).
 - **Reproducción:** Biblioteca de Componentes → Nueva biblioteca → guardar «Biblioteca de Ensayo» → seleccionarla y renombrarla a «Ensayo Eléctrico» → cerrar y volver a abrir → comprobar mismo ID y presencia.
 - **Resultado de pruebas:** 127 pruebas en 20 archivos pasan; 16 pruebas focalizadas de bibliotecas/ComponentStudio pasan; build, lint y `git diff --check` pasan. Persistencia local separada, validación de registro, creación/renombrado y recarga en componente probados automáticamente; Chrome y ciclo real de cierre/reapertura todavía no comprobados.
 - **Fecha de aceptación:** no aceptada por el usuario.
+
+#### Revalidación de ejecución local tras rechazo 0/5 (2026-11-15)
+
+- **Causa observada:** no se encontró una versión antigua sirviendo la URL examinada. La captura de rechazo no permite reconstruir el DOM que existía en ese momento; por eso no se puede probar si fue una pestaña/captura obsoleta o una ruta de navegación distinta. No se atribuye a Service Worker ni a una compilación faltante.
+- **Proyecto y Git:** `C:\wamp64\www\AeroCircuitStudio`; rama `feature/interaccion`; `HEAD` local y remoto `94722389b758b2b55382f8fa30164fcf6d235886`; worktree limpio antes de esta actualización documental. El único `package.json` del proyecto está en `app/`; Vite se configura en `app/vite.config.ts`.
+- **Proceso 5173:** PID 37208, `node.exe`, Vite desde `C:\wamp64\www\AeroCircuitStudio\app\node_modules\vite\bin\vite.js`, escuchando en `127.0.0.1:5173`; su padre ejecuta `vite --host 127.0.0.1 --port 5173`.
+- **Servidor duplicado:** PID 17888 es otra instancia Vite de la misma carpeta, escuchando en `127.0.0.1:5174`. Ambos procesos sirven el módulo L2.1. No se detuvo ninguno porque no se demostró que fuera incorrecto ni que causara la vista reportada.
+- **Módulo servido:** `GET /` y `GET /src/ComponentStudio.tsx` respondieron HTTP 200; el módulo servido incluye «Nueva biblioteca», «Todos los símbolos» y «Sin clasificar». No hay Service Worker registrado en el Chrome consultado ni código de registro de Service Worker en la app. El HTML no contiene overlay de error Vite.
+- **Comprobación visual:** la página de Chrome independiente en `http://127.0.0.1:5173/` fue inspeccionada por CDP. Su DOM contiene «Todos los símbolos», «Sin clasificar», Eléctrica, Electrónica, Lógica, Neumática, Hidráulica, Mecánica y «Nueva biblioteca». Captura de evidencia guardada en `C:\Users\jose_\AppData\Local\Temp\AeroCircuitStudio-L2.1-Chrome.png`.
+- **Solución:** no hizo falta editar código, reiniciar Vite, borrar caché ni tocar `localStorage`; el servidor y la pestaña independiente actuales ya ejecutan L2.1. Si otra pestaña local todavía muestra la vista anterior, actualizar esa página y entrar en Biblioteca de Componentes; no borrar datos del sitio.
+- **Estado de aceptación:** permanece rechazada hasta que el usuario confirme crear, renombrar conservando ID, cerrar/reabrir y encontrar los 12 componentes en Todos los símbolos.
 
 ### LIB-02 — Crear y reorganizar categorías y subcategorías
 
@@ -22,6 +33,16 @@ Este registro separa estado de implementación, prueba automatizada y aceptació
 - **Commit relacionado:** ninguno.
 - **Reproducción:** abrir una biblioteca, crear categoría y subcategoría, reordenarlas y volver a abrir.
 - **Resultado de pruebas:** no ejecutadas; L2.1 solo muestra las categorías iniciales.
+- **Fecha de aceptación:** no aceptada por el usuario.
+
+### LIB-07 — Navegar y filtrar por categoría/subcategoría
+
+- **Descripción:** seleccionar una categoría, verla resaltada, consultar su ruta y filtrar símbolos por `LibraryMembership.categoryId`, sin reclasificar definiciones.
+- **Estado:** implementación local y pruebas automatizadas completadas; pendiente de aceptación manual en Chrome.
+- **Archivos afectados:** `app/src/ComponentStudio.tsx`, `app/src/ComponentStudio.css`, `app/src/ComponentStudio.test.tsx`.
+- **Commit relacionado:** incremento de navegación por categorías; SHA indicado en la entrega de esta tarea.
+- **Reproducción:** Biblioteca de Componentes → desplegar Eléctrica → seleccionar Interruptores → verificar selección, ruta `Eléctrica / Interruptores` y estado vacío → Todos los símbolos → verificar 12 componentes.
+- **Resultado de pruebas:** 129 pruebas automatizadas pasan; build, lint y `git diff --check` pasan. El filtro con una membresía de prueba y su interacción con la búsqueda también están cubiertos. En Chrome independiente, el recorrido por Interruptores mostró la ruta, estado vacío y selección conservada; al volver a Todos los símbolos se observaron 12 elementos. Captura: `%TEMP%\AeroCircuitStudio-LIB07-Chrome.png`. La aceptación manual del usuario sigue pendiente.
 - **Fecha de aceptación:** no aceptada por el usuario.
 
 ### LIB-03 — Asociar símbolo maestro a biblioteca/categoría
