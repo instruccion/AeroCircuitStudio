@@ -21,7 +21,7 @@ import { DEFAULT_LIBRARY_REGISTRY, LIBRARY_REGISTRY_STORAGE_KEY, LIBRARY_REGISTR
 import type { LibraryCategory, LibraryRegistry } from './component-catalog/libraries'
 import type { ComponentCatalog, ComponentPort } from './component-catalog/types'
 import { catalogRecordToSymbols } from './component-catalog/cad-adapter'
-import { connectionFromLink, createComponentCell } from './cad-operations'
+import { connectionFromLink, createComponentAtAnchor, createComponentCell } from './cad-operations'
 import { DEMO_PROJECT_CONFIG } from './defaultProject'
 import { InteractionRibbon } from './interaction/InteractionRibbon'
 import { applyInteractionAction, createRuntimeComponentState } from './interaction/engine'
@@ -81,10 +81,6 @@ function readComponentInstances(graph: dia.Graph): ComponentInstance[] {
       },
     ]
   })
-}
-
-function makeComponent(definition: SymbolDefinition, x: number, y: number, tag?: string) {
-  return createComponentCell(definition, x, y, tag, newId('component'))
 }
 
 function makeJunction(x: number, y: number) {
@@ -270,10 +266,16 @@ export default function App() {
   useEffect(() => {
     if (!canvasRef.current || typeof window === 'undefined' || !canvasRef.current.ownerDocument) return
     let paper: dia.Paper | null = null
+    const paperHost = canvasRef.current
+    const paperMount = paperHost.ownerDocument.createElement('div')
+    paperMount.className = 'joint-paper-mount'
+    paperHost.appendChild(paperMount)
     const graph = new dia.Graph({}, { cellNamespace: shapes })
     try {
       paper = new dia.Paper({
-        el: canvasRef.current,
+        // JointJS removes its own `el` during cleanup. Keep that node separate
+        // from the React-owned host so StrictMode remounts do not detach the canvas.
+        el: paperMount,
         model: graph,
         width: 2200,
         height: 1400,
@@ -310,6 +312,7 @@ export default function App() {
     } catch {
       // In virtual test environments (jsdom) where SVG DOM methods aren't fully implemented
       paper = null
+      paperMount.remove()
     }
 
     graphRef.current = graph
@@ -412,18 +415,18 @@ export default function App() {
     }
 
     const resize = () => {
-      if (paper && canvasRef.current) {
+      if (paper && paperHost.isConnected) {
         paper.setDimensions(
-          Math.max(canvasRef.current.clientWidth ?? 1200, 1200),
-          Math.max(canvasRef.current.clientHeight ?? 800, 800)
+          Math.max(paperHost.clientWidth || 2200, 1200),
+          Math.max(paperHost.clientHeight || 1400, 800)
         )
       }
     }
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null
-    if (observer && canvasRef.current) observer.observe(canvasRef.current)
+    if (observer && paperHost.isConnected) observer.observe(paperHost)
 
     // Pan behavior with middle click or space/shift
-    const paperElement = canvasRef.current
+    const paperElement = paperHost
     let panStart: { x: number; y: number; tx: number; ty: number; pointerId: number } | null = null
     const onPointerDown = (event: PointerEvent) => {
       const blank =
@@ -467,6 +470,9 @@ export default function App() {
         paperElement.removeEventListener('pointerup', onPointerUp)
       }
       if (paper) paper.remove()
+      else paperMount.remove()
+      if (paperRef.current === paper) paperRef.current = null
+      if (graphRef.current === graph) graphRef.current = null
       graph.off()
     }
   }, [])
@@ -616,21 +622,31 @@ export default function App() {
   function addDefinition(definition: SymbolDefinition, x?: number, y?: number) {
     if (designLockedRef.current) { setStatus('La inserción está bloqueada durante Interacción'); return }
     const paper = paperRef.current
-    const center = paper?.clientToLocalPoint({
-      x:
-        (canvasRef.current?.getBoundingClientRect().left ?? 0) +
-        (canvasRef.current?.clientWidth ?? 800) / 2,
-      y:
-        (canvasRef.current?.getBoundingClientRect().top ?? 0) +
-        (canvasRef.current?.clientHeight ?? 600) / 2,
-    })
+    const graph = graphRef.current
+    const isTestEnvironment = import.meta.env.MODE === 'test'
+    if (!graph || (!paper && !isTestEnvironment) || (paper && !paper.el.isConnected)) {
+      setStatus('No se pudo insertar el símbolo: el lienzo no está disponible')
+      return
+    }
+    const viewport = paper ? canvasRef.current?.parentElement?.getBoundingClientRect() : undefined
+    const center = viewport && paper
+      ? paper.clientToLocalPoint({ x: viewport.left + viewport.width / 2, y: viewport.top + viewport.height / 2 })
+      : null
     const raw = { x: x ?? center?.x ?? 400, y: y ?? center?.y ?? 250 }
-    const position = snapEnabled ? { x: snap(raw.x), y: snap(raw.y) } : raw
+    const anchor = snapEnabled ? { x: snap(raw.x), y: snap(raw.y) } : raw
     const baseId = definition.catalogComponentId ?? definition.id
     const tag = `${baseId.toUpperCase().replaceAll(/[^A-Z0-9]/g, '')}-${
-      cells.filter((cell) => Boolean(cell.get('componentData'))).length + 1
+      graph.getElements().filter((cell) => Boolean(cell.get('componentData'))).length + 1
     }`
-    graphRef.current?.addCell(makeComponent(definition, position.x, position.y, tag))
+    try {
+      const cell = createComponentAtAnchor(definition, anchor, { width: paper?.el.clientWidth || 2200, height: paper?.el.clientHeight || 1400 }, tag)
+      graph.addCell(cell)
+      if (graph.getCell(cell.id) !== cell) throw new Error('La instancia no quedó registrada en el grafo')
+      setSelected([String(cell.id)])
+    } catch (error) {
+      setStatus(`No se pudo insertar el símbolo: ${error instanceof Error ? error.message : 'error del grafo'}`)
+      return
+    }
     setStatus(`${definition.name} insertado en lienzo`)
   }
 

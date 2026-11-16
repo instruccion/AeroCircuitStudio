@@ -322,3 +322,13 @@ Antes de codificar la siguiente fase, revisar ADR-003 junto con ADR-008. Los niv
 **Chrome independiente:** comprobados árbol y bibliotecas, membresía Eléctrica/Interruptores, variantes existentes Nivel 2/Nivel 3 e inserción de una variante Nivel 2 en una hoja Nivel 1. Evidencia visual: `%TEMP%\AeroCircuitStudio-CAD-LIB-01-Chrome.png`. La aceptación manual del usuario sigue pendiente.
 
 **Fuera de alcance:** clasificar y navegar documentos/esquemas/hojas por ATA en la pestaña Proyecto. No alterar documentos antiguos ni migrar sus metadatos. No avanzar a CAD-PROY-ATA sin instrucción y aceptación de CAD-LIB-01.
+
+## CAD-01 — Inserción visible en el lienzo (2026-11-15)
+
+**Causa demostrada:** el `Paper` de JointJS recibía el nodo que React poseía como host. Con `StrictMode`, la limpieza de efecto de desarrollo ejecutaba `paper.remove()` y retiraba el host React; el montaje siguiente quedaba desconectado y el estado de inserción podía indicar éxito sin SVG visible. La posición de drop también se interpretaba como esquina del símbolo.
+
+**Corrección:** montar JointJS en un nodo hijo independiente; centrar la celda en el ancla local del puntero, ajustar opcionalmente a la cuadrícula y limitar a la hoja; seleccionar la instancia y comunicar éxito solo tras verificar su registro en el grafo.
+
+**Automated gate:** una prueba StrictMode verifica el host React conectado y el SVG JointJS montado. Pruebas de integración verifican ancla, ID maestro, revisión, variante, terminales y serialización/reapertura del grafo. Chrome independiente (CDP 9223) verificó drop, SVG visible, selección, movimiento de ratón, guardado JSON y reapertura con idéntica referencia/posición. Evidencia: `C:\Users\jose_\AppData\Local\Temp\AeroCircuitStudio-CAD-01-final.png`. Resultados de suite/build/lint se consignarán en el registro de aceptación.
+
+**Pendiente:** aceptación manual del usuario. No se inspeccionó ni modificó la geometría maestra de Fuente DC; esa incidencia se registra como SYM-01. CAD-02 (panel de galería redimensionable), VEC-06 (scroll del inspector) y VEC-10 (corte de círculo/elipse en arco editable) siguen pendientes. VEC-07 conserva su uso existente para alineación/distribución. No se inicia otro incremento sin aceptación de CAD-01.

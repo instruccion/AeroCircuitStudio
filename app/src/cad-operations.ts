@@ -53,6 +53,23 @@ export function createComponentCell(definition: SymbolDefinition, x: number, y: 
   return cell
 }
 
+/** Create a component centered on a canvas anchor, clamped to the visible paper bounds. */
+export function createComponentAtAnchor(
+  definition: SymbolDefinition,
+  anchor: { x: number; y: number },
+  bounds: { width: number; height: number },
+  tag?: string,
+  id?: string,
+) {
+  const width = definition.width ?? 90
+  const height = definition.height ?? 80
+  const position = {
+    x: Math.min(Math.max(anchor.x - width / 2, 0), Math.max(bounds.width - width, 0)),
+    y: Math.min(Math.max(anchor.y - height / 2, 0), Math.max(bounds.height - height, 0)),
+  }
+  return createComponentCell(definition, position.x, position.y, tag, id)
+}
+
 /** Extract a semantic wire only when both graphical endpoints identify compatible ports or explicit junctions. */
 export function connectionFromLink(graph: dia.Graph, link: dia.Link): WireConnection | null {
   const source = link.get('source') as { id?: unknown; port?: unknown }

@@ -809,6 +809,12 @@ button, input, select {
   position: absolute;
   top: 0;
   left: 0;
+  width: max-content;
+  height: max-content;
+}
+
+.joint-paper-mount {
+  position: relative;
 }
 
 /* BOTTOM LOGS & VALIDATION PANEL */

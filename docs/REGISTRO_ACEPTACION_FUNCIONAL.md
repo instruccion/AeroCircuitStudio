@@ -200,3 +200,49 @@ Este registro separa estado de implementación, prueba automatizada y aceptació
 - **Fecha de aceptación:** pendiente; no marcar aceptada hasta confirmación expresa del usuario.
 
 **Límite:** no se implementa navegación ni clasificación documental ATA en la pestaña Proyecto. Se conserva ATA como metadato existente; no se usa para filtrar símbolos. No se generaron representaciones nuevas ni se modificaron bibliotecas, definiciones maestras, terminales o conexiones por navegar o insertar.
+
+## CAD-01 — Inserción visible de símbolos en el lienzo
+
+- **Descripción:** al soltar o insertar una representación desde la Biblioteca, crear una instancia JointJS en el grafo de la hoja, hacerla visible y seleccionada cerca del punto de colocación; mantener su referencia maestra, revisión, representación y terminales al mover y guardar/abrir el proyecto.
+- **Estado:** corrección implementada; pruebas automatizadas y comprobación automatizada en Chrome independiente completadas. **Aceptación manual del usuario pendiente.**
+- **Archivos afectados:** `app/src/App.tsx`, `app/src/App.css`, `app/src/cad-operations.ts`, `app/src/cad-integration.test.ts`, `app/src/joint-paper-lifecycle.test.tsx`, `docs/REGISTRO_ACEPTACION_FUNCIONAL.md`, `docs/PLAN_INCREMENTAL.md`.
+- **Commit relacionado:** commit individual CAD-01 que contiene este registro; SHA se comunica en la entrega.
+- **Causa raíz:** `main.tsx` monta la aplicación dentro de React `StrictMode`. El efecto de `App.tsx` entregaba el mismo nodo host React a `dia.Paper`; `paper.remove()` eliminaba ese nodo en la limpieza de desarrollo de StrictMode y el segundo montaje de Paper quedaba separado del DOM. El estado mostraba éxito sin una superficie SVG conectada. Además, la inserción trataba el punto de drop como esquina superior izquierda, no como ancla de colocación.
+- **Corrección:** JointJS recibe un nodo hijo de montaje que posee y retira sin quitar el host React. La inserción comprueba host, grafo y registro real de la celda; centra el símbolo en el ancla convertida a coordenadas locales, aplica el ajuste configurado, limita su posición a la hoja, selecciona la instancia y solo informa éxito después de comprobar que la celda está en el grafo.
+- **Reproducción:** en el CAD, seleccionar Biblioteca → Eléctrica → Generadores (o Todos los símbolos), arrastrar Fuente DC genérica al lienzo, seleccionarla y moverla, guardar JSON y abrirlo de nuevo. Confirmar que la instancia SVG y sus terminales continúan visibles.
+- **Resultado automatizado:** `npm test -- --run` — 139 pruebas en 21 archivos pasan; `npm run build` — TypeScript/Vite pasan (aviso de bundle principal 1,044.61 kB, sobre el umbral de 500 kB); `npm run lint` pasa; `git diff --check` pasa con avisos informativos LF/CRLF. La prueba StrictMode confirma que el host React permanece conectado y JointJS monta su SVG; pruebas CAD confirman posición centrada, referencias/revisión/terminales y serialización/deserialización.
+- **Resultado Chrome (2026-11-15):** Chrome 157 independiente, `http://127.0.0.1:5173/`, contexto aislado temporal. Se activó el `drop` de la tarjeta Fuente DC genérica (`generic.dc-source::L3`), se comprobó un `.joint-element` SVG real y visible; eventos de ratón CDP movieron la celda de `translate(675,300)` a `translate(740,260)` y permaneció seleccionada. El botón Guardar produjo JSON con una celda y una instancia, ID maestro `generic.dc-source`, terminales `positive/negative` y posición `{x:740,y:260}`; abrir ese JSON restauró la celda visible con la misma posición y referencia. Captura: `C:\Users\jose_\AppData\Local\Temp\AeroCircuitStudio-CAD-01-final.png`. El registro/plan/catálogo local del usuario no se usó para esta prueba.
+- **Límite:** no se modificó la geometría maestra de Fuente DC. El defecto de diseño que el usuario reporta en esa geometría sigue pendiente de inspección. La prueba CDP automatiza la interacción en Chrome y no equivale a la aceptación manual solicitada.
+- **Fecha de aceptación:** pendiente.
+
+## CAD-02 — Espacio ajustable y desplazamiento de la galería de símbolos
+
+- **Descripción:** permitir ajustar el espacio vertical asignado a la galería inferior de símbolos y navegar su contenido con scroll interno cuando hay muchos resultados.
+- **Estado:** pendiente; no implementado en CAD-01.
+- **Archivos afectados:** `app/src/App.tsx`, `app/src/App.css` (pendiente). La implementación actual fija `.symbol-gallery-panel` a `height: 230px; flex: none`; `.symbol-grid` tiene scroll vertical, pero el panel no se puede redimensionar.
+- **Commit relacionado:** ninguno.
+- **Reproducción:** ampliar el número de resultados de Biblioteca → Eléctrica → Generadores y tratar de aumentar el alto del recuadro; verificar que se puede ajustar el separador y recorrer la galería sin desplazar otras zonas.
+- **Resultado de pruebas:** no implementado ni probado.
+- **Fecha de aceptación:** pendiente.
+
+## VEC-10 — Recortar círculo/elipse en arcos editables
+
+- **Descripción:** permitir cortar/eliminar una parte del contorno de un círculo o elipse y conservar los arcos/resultados vectoriales abiertos de forma editable.
+- **Estado:** pendiente; no implementado.
+- **Archivos afectados:** editor vectorial, modelo de geometría y pruebas aún por definir.
+- **Commit relacionado:** ninguno.
+- **Reproducción:** crear un círculo de ensayo, ejecutar una operación de corte para retirar aproximadamente una mitad y confirmar que el resultado es un arco abierto editable, no un círculo completo ni una máscara visual.
+- **Resultado de pruebas:** no implementado ni probado.
+- **Fecha de aceptación:** pendiente.
+
+## SYM-01 — Revisión de geometría de Fuente DC genérica
+
+- **Descripción:** inspeccionar el símbolo maestro de Fuente DC genérica y reproducir el error de diseño indicado por el usuario. Determinar la geometría esperada con referencia autorizada antes de corregirla.
+- **Estado:** pendiente de diagnóstico y referencia; la geometría maestra no fue modificada durante CAD-01.
+- **Archivos afectados:** definición vigente de `generic.dc-source` en el catálogo y documentación de procedencia (pendiente de identificar).
+- **Commit relacionado:** ninguno para revisión de geometría.
+- **Reproducción:** abrir el catálogo maestro, inspeccionar la representación Nivel 3 de Fuente DC genérica y compararla con la evidencia/referencia indicada por el usuario. Confirmar que la identidad y revisión de definición se preservan en un futuro cambio autorizado.
+- **Resultado de pruebas:** durante CAD-01 se verificó que esa misma definición/representación queda referenciada por la instancia; no se evaluó ni corrigió la fidelidad del símbolo.
+- **Fecha de aceptación:** pendiente.
+
+**Conflicto de identificadores:** algunas instrucciones recientes mencionan VEC-07 para el inspector recortado, pero el registro existente ya usa VEC-07 para alineación/distribución. Se conserva el identificador vigente: el inspector recortado sigue en **VEC-06** y **VEC-07** sigue siendo alineación/distribución. No se renumeran incidencias existentes.

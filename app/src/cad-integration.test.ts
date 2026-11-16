@@ -2,10 +2,36 @@ import { describe, expect, it } from 'vitest'
 import { dia, shapes } from '@joint/core'
 import { catalogRecordToSymbols } from './component-catalog/cad-adapter'
 import { DEFAULT_CATALOG } from './component-catalog/catalog'
-import { connectionFromLink, createComponentCell } from './cad-operations'
+import { connectionFromLink, createComponentAtAnchor, createComponentCell } from './cad-operations'
 import { deriveNetworks, parseProjectJson, type ComponentInstance, type ProjectDocument, type WireConnection } from './domain'
 
 describe('flujo integrado CAD con JointJS y catálogo', () => {
+  it('centra la instancia en el punto de inserción y conserva su posición/referencias al serializar', () => {
+    const sourceRecord = DEFAULT_CATALOG.components.find((item) => item.id === 'generic.dc-source')!
+    const definition = catalogRecordToSymbols(sourceRecord).find((item) => item.level === 3)!
+    const anchor = { x: 520, y: 360 }
+    const cell = createComponentAtAnchor(definition, anchor, { width: 2200, height: 1400 }, 'DC1', 'component-source-drop')
+    const expectedPosition = { x: anchor.x - (definition.width ?? 90) / 2, y: anchor.y - (definition.height ?? 80) / 2 }
+    expect(cell.position()).toEqual(expectedPosition)
+    expect(cell.get('componentData')).toMatchObject({
+      definitionId: sourceRecord.id,
+      definitionRevisionId: sourceRecord.currentRevisionId,
+      symbolLevel: 3,
+      symbolVariantId: definition.variantId,
+    })
+    expect(cell.getPorts().map((port) => port.id)).toEqual(definition.ports.map((port) => port.id))
+
+    const graph = new dia.Graph({}, { cellNamespace: shapes })
+    graph.addCell(cell)
+    const persisted = graph.toJSON()
+    const reopened = new dia.Graph({}, { cellNamespace: shapes })
+    reopened.fromJSON(persisted)
+    const restored = reopened.getCell('component-source-drop') as dia.Element
+    expect(restored.position()).toEqual(expectedPosition)
+    expect(restored.get('componentData')).toMatchObject({ definitionId: sourceRecord.id, symbolLevel: 3, symbolVariantId: definition.variantId })
+    expect(restored.getPorts().map((port) => port.id)).toEqual(definition.ports.map((port) => port.id))
+  })
+
   it('crea hoja, inserta, conecta, mueve, rota, guarda y abre conservando topología y referencias entre hojas', () => {
     const resistorRecord = DEFAULT_CATALOG.components.find((item) => item.id === 'resistor')!
     const symbol = catalogRecordToSymbols(resistorRecord).find((item) => item.level === 3)!
