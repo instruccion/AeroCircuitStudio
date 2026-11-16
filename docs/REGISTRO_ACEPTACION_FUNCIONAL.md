@@ -294,3 +294,4 @@ Este registro separa estado de implementación, prueba automatizada y aceptació
 - **Resultado automático:** inspección de worktree y `git diff --check`; no se ejecutaron tests, builds ni lint porque la fase solo diagnostica/documenta.
 - **Validación manual/productiva:** no aplica a DB-01; no se creó almacenamiento persistente nuevo ni hubo cambio en producción.
 - **Aceptación:** detenida para revisión expresa del diseño antes de DB-02.
+- **Actualización de contratos (2026-11-16):** ADR-010 precisa IDs estables, revisiones/representaciones inmutables, ATA documental, snapshots compatibles con JSON v1, drafts explícitos recuperables, optimistic concurrency, transacciones, respuestas de error y pruebas de integridad para DB-02/DB-04. No se cambia el estado de aprobación del diseño.
