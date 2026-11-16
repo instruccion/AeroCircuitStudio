@@ -188,3 +188,15 @@ Este registro separa estado de implementación, prueba automatizada y aceptació
 **Automated gate:** `npm test -- --run` — 133 pruebas en 20 archivos; focalizadas — 22 pruebas; build y lint pasan. El navegador independiente confirmó asociación, persistencia tras recarga, retirada y disponibilidad en Todos los símbolos. Catálogo maestro intacto; captura final `%TEMP%\AeroCircuitStudio-L23-Chrome.png`. La aceptación manual del usuario sigue pendiente; SHA indicado en la entrega.
 
 **Siguiente diseño, no implementado:** la futura clasificación permitirá seleccionar independientemente niveles 1, 2 y 3; «Todos» equivale a los tres y subconjuntos como 1+3 son válidos. Una identidad maestra podrá reutilizar una representación común o tener representaciones específicas, pero solo se declarará específica si su geometría existe. La clasificación no cambiará identidad/revisión. CAD permitirá mezclar niveles en una hoja y cada instancia registrará la representación elegida; el nivel del documento y ATA no filtrarán obligatoriamente símbolos. Revisar ADR-003 con ADR-008 al especificar esa fase. L2.3 no implementa niveles.
+
+## CAD-LIB-01 — Integrar bibliotecas administrables en el Editor CAD
+
+- **Descripción:** conectar la pestaña Biblioteca del CAD al mismo `LibraryRegistry` que usa el Estudio de Componentes; listar Todos los símbolos, Sin clasificar, bibliotecas activas y categorías/subcategorías con conteos; filtrar por membresías y permitir buscar globalmente. ATA y nivel documental no restringen qué representación puede insertarse.
+- **Estado:** implementado; probado automáticamente y en Chrome independiente; **aceptación manual del usuario pendiente**.
+- **Archivos afectados:** `app/src/App.tsx`, `app/src/App.css`, `app/src/interface.test.tsx`, `docs/REGISTRO_ACEPTACION_FUNCIONAL.md`, `docs/PLAN_INCREMENTAL.md`.
+- **Commit relacionado:** se registrará en la entrega de este incremento.
+- **Reproducción:** en el CAD, abrir Biblioteca; revisar las bibliotecas activas; abrir Eléctrica → Interruptores y verificar las representaciones asociadas; seleccionar una representación e insertarla en una hoja con nivel distinto; verificar que aparece en el esquema y conserva la referencia de la representación. La clasificación ATA de documentos no forma parte de este incremento.
+- **Resultado de pruebas:** la prueba de interfaz verifica registro y membresías compartidas, categorías anidadas, búsqueda global, catálogo completo de variantes, inserción de representación Nivel 2 en hoja Nivel 1 y que navegar/insertar no modifica el catálogo maestro. Chrome independiente confirmó el árbol, membresía, selector de representación e inserción. `npm test`, build, lint y `git diff --check` se ejecutan para la entrega.
+- **Fecha de aceptación:** pendiente; no marcar aceptada hasta confirmación expresa del usuario.
+
+**Límite:** no se implementa navegación ni clasificación documental ATA en la pestaña Proyecto. Se conserva ATA como metadato existente; no se usa para filtrar símbolos. No se generaron representaciones nuevas ni se modificaron bibliotecas, definiciones maestras, terminales o conexiones por navegar o insertar.

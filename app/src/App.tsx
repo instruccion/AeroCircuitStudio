@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { dia, shapes } from '@joint/core'
 import {
   deriveNetworks,
   createBlankProject,
-  filterSymbolDefinitions,
   isPortCompatible,
   parseProjectJson,
   reflectPortLayout,
@@ -18,6 +17,8 @@ import {
 import { SnapshotHistory } from './history'
 import ComponentStudio from './ComponentStudio'
 import { CATALOG_UPDATED_EVENT, DEFAULT_CATALOG, localComponentRepository } from './component-catalog/catalog'
+import { DEFAULT_LIBRARY_REGISTRY, LIBRARY_REGISTRY_STORAGE_KEY, LIBRARY_REGISTRY_UPDATED_EVENT, localLibraryRepository } from './component-catalog/libraries'
+import type { LibraryCategory, LibraryRegistry } from './component-catalog/libraries'
 import type { ComponentCatalog, ComponentPort } from './component-catalog/types'
 import { catalogRecordToSymbols } from './component-catalog/cad-adapter'
 import { connectionFromLink, createComponentCell } from './cad-operations'
@@ -118,6 +119,14 @@ function makeJunction(x: number, y: number) {
   return cell
 }
 
+function loadLibraryState(): { registry: LibraryRegistry; error: string | null } {
+  try {
+    return { registry: localLibraryRepository.load(), error: null }
+  } catch (error) {
+    return { registry: structuredClone(DEFAULT_LIBRARY_REGISTRY), error: error instanceof Error ? error.message : 'No se pudo leer la biblioteca local.' }
+  }
+}
+
 interface PendingSeriesInsertion {
   definition: SymbolDefinition
   instanceId: string
@@ -138,6 +147,7 @@ export default function App() {
       return structuredClone(DEFAULT_CATALOG)
     }
   })
+  const [libraryState, setLibraryState] = useState(loadLibraryState)
 
   // Canvas & JointJS refs
   const canvasRef = useRef<HTMLDivElement>(null)
@@ -174,17 +184,17 @@ export default function App() {
   const [runtimeStates, setRuntimeStates] = useState<Record<string, RuntimeComponentState>>({})
   const [interactionEvents, setInteractionEvents] = useState<InteractionEvent[]>([])
   const [leftTab, setLeftTab] = useState<'Biblioteca' | 'Navegador' | 'Proyecto'>('Biblioteca')
-  const [libraryViewMode, setLibraryViewMode] = useState<'ata' | 'category'>('ata')
+  const [selectedLibraryId, setSelectedLibraryId] = useState<'all' | 'unclassified' | string>('all')
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null)
+  const [expandedLibraryIds, setExpandedLibraryIds] = useState<Set<string>>(() => new Set(['library-electrical']))
+  const [expandedCategoryIds, setExpandedCategoryIds] = useState<Set<string>>(() => new Set())
   const [activeInspectorTab, setActiveInspectorTab] = useState<'Propiedades' | 'Información'>('Propiedades')
   const [bottomDockTab, setBottomDockTab] = useState<'mensajes' | 'validacion' | 'referencias'>('mensajes')
 
   // Search & Filtering
   const [query, setQuery] = useState('')
   const [projectSearchQuery, setProjectSearchQuery] = useState('')
-  const [category, setCategory] = useState('Todas')
   const [drawingLevel, setDrawingLevel] = useState<SymbolLevel>(3)
-  const [ataFilter, setAtaFilter] = useState('24')
-  const [expandedAtas, setExpandedAtas] = useState<Record<string, boolean>>({ '24': true })
 
   // Editor tools & selection
   const [activeTool, setActiveTool] = useState<'select' | 'select-area' | 'symbol' | 'wire' | 'text'>('select')
@@ -236,6 +246,24 @@ export default function App() {
     }
     window.addEventListener(CATALOG_UPDATED_EVENT, refresh)
     return () => window.removeEventListener(CATALOG_UPDATED_EVENT, refresh)
+  }, [])
+
+  // La biblioteca CAD lee el mismo registro persistente que ComponentStudio.
+  useEffect(() => {
+    const refresh = () => {
+      const next = loadLibraryState()
+      setLibraryState(next)
+      if (next.error) setStatus('No se pudo leer el registro de bibliotecas')
+    }
+    const refreshStorage = (event: StorageEvent) => {
+      if (event.key === LIBRARY_REGISTRY_STORAGE_KEY) refresh()
+    }
+    window.addEventListener(LIBRARY_REGISTRY_UPDATED_EVENT, refresh)
+    window.addEventListener('storage', refreshStorage)
+    return () => {
+      window.removeEventListener(LIBRARY_REGISTRY_UPDATED_EVENT, refresh)
+      window.removeEventListener('storage', refreshStorage)
+    }
   }, [])
 
   // Initialize JointJS Paper and Graph
@@ -543,23 +571,47 @@ export default function App() {
   // El panel CAD consume únicamente variantes de revisiones del catálogo maestro.
   const allSymbols = catalogSymbols
 
-  const categories = ['Todas', ...new Set(allSymbols.map((item) => item.subcategory))]
-  const ataCodes = [...new Set(allSymbols.flatMap((item) => item.ata ?? []))].sort()
-  const ataTreeData = ataCodes.map((code) => ({
-    code,
-    name: ({ '22': 'Vuelo automático', '24': 'Energía eléctrica', '29': 'Energía hidráulica', '33': 'Luces', '34': 'Navegación' } as Record<string, string>)[code] ?? 'Capítulo ATA',
-    levels: ([1, 2, 3] as const).map((level) => ({
-      level,
-      name: `Nivel ${level}`,
-      count: allSymbols.filter((symbol) => symbol.level === level && symbol.ata?.includes(code)).length,
-    })),
-  }))
-  const filtered = filterSymbolDefinitions(allSymbols, {
-    level: drawingLevel,
-    ata: libraryViewMode === 'ata' ? ataFilter : 'Todas',
-    category,
-    query,
-  })
+  const libraryRegistry = libraryState.registry
+  const activeLibraries = libraryRegistry.libraries.filter((library) => library.status === 'active').sort((a, b) => a.order - b.order)
+  const knownMasterIds = new Set(catalog.components.map((record) => record.id))
+  const memberships = libraryRegistry.memberships.filter((membership) => knownMasterIds.has(membership.symbolDefinitionId))
+  const membershipsByCategory = (categoryId: string) => memberships.filter((membership) => membership.categoryId === categoryId)
+  const membershipsByLibrary = (libraryId: string) => memberships.filter((membership) => membership.libraryId === libraryId)
+  const uniqueSymbolCount = (items: typeof memberships) => new Set(items.map((item) => item.symbolDefinitionId)).size
+  const unclassifiedMasterIds = new Set([...knownMasterIds].filter((id) => !memberships.some((membership) => membership.symbolDefinitionId === id)))
+  const countInLibrary = (libraryId: string) => uniqueSymbolCount(membershipsByLibrary(libraryId))
+  const countInCategory = (categoryId: string) => uniqueSymbolCount(membershipsByCategory(categoryId))
+  const selectedCategory = selectedCategoryId ? libraryRegistry.categories.find((item) => item.id === selectedCategoryId) : undefined
+  const selectedLibrary = selectedLibraryId === 'all' || selectedLibraryId === 'unclassified'
+    ? undefined
+    : libraryRegistry.libraries.find((item) => item.id === selectedLibraryId)
+  const selectedCategoryPath = selectedCategory ? (() => {
+    const parts: string[] = []
+    let current: LibraryCategory | undefined = selectedCategory
+    while (current) {
+      parts.unshift(current.name)
+      current = current.parentId ? libraryRegistry.categories.find((item) => item.id === current!.parentId) : undefined
+    }
+    return [selectedLibrary?.name, ...parts].filter(Boolean).join(' / ')
+  })() : null
+  const queryText = query.trim().toLocaleLowerCase('es')
+  const selectedMemberships = queryText || selectedLibraryId === 'all'
+    ? memberships
+    : selectedCategoryId
+      ? membershipsByCategory(selectedCategoryId)
+      : selectedLibraryId === 'unclassified'
+        ? []
+        : membershipsByLibrary(selectedLibraryId)
+  const selectedMasterIds = new Set(selectedMemberships.map((membership) => membership.symbolDefinitionId))
+  const libraryFilteredSymbols = queryText || selectedLibraryId === 'all'
+    ? allSymbols
+    : selectedLibraryId === 'unclassified'
+      ? allSymbols.filter((symbol) => unclassifiedMasterIds.has(symbol.catalogComponentId ?? symbol.id))
+      : allSymbols.filter((symbol) => selectedMasterIds.has(symbol.catalogComponentId ?? symbol.id))
+  const filtered = libraryFilteredSymbols.filter((symbol) => !queryText || `${symbol.name} ${symbol.catalogComponentId ?? ''} ${symbol.id} ${symbol.category} ${symbol.subcategory} ${symbol.domain} ${symbol.level ?? ''}`.toLocaleLowerCase('es').includes(queryText))
+  const librarySelectionLabel = queryText
+    ? `Búsqueda global: ${query.trim()}`
+    : selectedCategoryPath ?? selectedLibrary?.name ?? (selectedLibraryId === 'unclassified' ? 'Sin clasificar' : 'Todos los símbolos')
 
   function addDefinition(definition: SymbolDefinition, x?: number, y?: number) {
     if (designLockedRef.current) { setStatus('La inserción está bloqueada durante Interacción'); return }
@@ -1098,9 +1150,40 @@ export default function App() {
     setZoomValue(value)
   }
 
-  function setActiveDrawingLevel(level: SymbolLevel) {
-    setDrawingLevel(level)
-    setSheets((current) => current.map((sheet) => sheet.id === activeSheet ? { ...sheet, level, levelName: `Nivel ${level}` } : sheet))
+  function selectLibraryCategory(category: LibraryCategory) {
+    setSelectedLibraryId(category.libraryId)
+    setSelectedCategoryId(category.id)
+    setExpandedLibraryIds((current) => new Set(current).add(category.libraryId))
+    setExpandedCategoryIds((current) => {
+      const next = new Set(current)
+      let parentId = category.parentId
+      while (parentId) {
+        next.add(parentId)
+        parentId = libraryRegistry.categories.find((item) => item.id === parentId)?.parentId ?? null
+      }
+      return next
+    })
+  }
+
+  function renderLibraryCategoryNodes(libraryId: string, parentId: string | null, depth = 0): ReactNode {
+    return libraryRegistry.categories
+      .filter((category) => category.libraryId === libraryId && category.parentId === parentId)
+      .sort((a, b) => a.order - b.order)
+      .map((category) => {
+        const hasChildren = libraryRegistry.categories.some((item) => item.parentId === category.id)
+        const expanded = expandedCategoryIds.has(category.id)
+        return <div className="cad-library-category-branch" key={category.id}>
+          <div className={`cad-library-category-row ${selectedCategoryId === category.id ? 'selected' : ''}`} style={{ paddingLeft: `${depth * 11}px` }}>
+            {hasChildren
+              ? <button type="button" className="cad-library-toggle" aria-label={`${expanded ? 'Contraer' : 'Expandir'} ${category.name}`} aria-expanded={expanded} onClick={() => setExpandedCategoryIds((current) => { const next = new Set(current); if (next.has(category.id)) next.delete(category.id); else next.add(category.id); return next })}>{expanded ? '▾' : '▸'}</button>
+              : <span className="cad-library-toggle-spacer"/>}
+            <button type="button" className="cad-library-category-select" aria-pressed={selectedCategoryId === category.id} onClick={() => selectLibraryCategory(category)}>
+              <span>{category.name}</span><small>{countInCategory(category.id)}</small>
+            </button>
+          </div>
+          {hasChildren && expanded && <div className="cad-library-category-children">{renderLibraryCategoryNodes(libraryId, category.id, depth + 1)}</div>}
+        </div>
+      })
   }
 
   // Keyboard Shortcuts
@@ -1491,99 +1574,35 @@ export default function App() {
                 />
               </div>
 
-              {/* Selector de Vista: Por ATA / Por Categoría */}
-              <div className="view-mode-selector">
-                <span>Vista:</span>
-                <div className="view-mode-toggle">
-                  <button
-                    className={`view-mode-btn ${libraryViewMode === 'ata' ? 'active' : ''}`}
-                    onClick={() => setLibraryViewMode('ata')}
-                  >
-                    Por ATA
-                  </button>
-                  <button
-                    className={`view-mode-btn ${libraryViewMode === 'category' ? 'active' : ''}`}
-                    onClick={() => setLibraryViewMode('category')}
-                  >
-                    Por categoría
-                  </button>
-                </div>
+              {libraryState.error && <div className="cad-library-error" role="alert">Registro de bibliotecas no disponible: {libraryState.error}</div>}
+              <div className="cad-library-shortcuts">
+                <button type="button" aria-pressed={selectedLibraryId === 'all'} onClick={() => { setSelectedLibraryId('all'); setSelectedCategoryId(null) }}>Todos los símbolos <small>{catalog.components.length}</small></button>
+                <button type="button" aria-pressed={selectedLibraryId === 'unclassified'} onClick={() => { setSelectedLibraryId('unclassified'); setSelectedCategoryId(null) }}>Sin clasificar <small>{unclassifiedMasterIds.size}</small></button>
+              </div>
+              <div className="cad-library-tree" aria-label="Bibliotecas de símbolos">
+                {activeLibraries.map((library) => {
+                  const expanded = expandedLibraryIds.has(library.id)
+                  const selected = selectedLibraryId === library.id && selectedCategoryId === null
+                  const categories = libraryRegistry.categories.filter((item) => item.libraryId === library.id && item.parentId === null)
+                  return <section className="cad-library-tree-item" key={library.id}>
+                    <div className={`cad-library-tree-header ${selected ? 'selected' : ''}`}>
+                      <button type="button" className="cad-library-toggle" aria-label={`${expanded ? 'Contraer' : 'Expandir'} biblioteca ${library.name}`} aria-expanded={expanded} onClick={() => setExpandedLibraryIds((current) => { const next = new Set(current); if (next.has(library.id)) next.delete(library.id); else next.add(library.id); return next })}>{expanded ? '▾' : '▸'}</button>
+                      <button type="button" className="cad-library-select" aria-pressed={selected} onClick={() => { setSelectedLibraryId(library.id); setSelectedCategoryId(null) }}>{library.name}<small>{countInLibrary(library.id)}</small></button>
+                    </div>
+                    {expanded && <div className="cad-library-category-list">{categories.length ? renderLibraryCategoryNodes(library.id, null) : <p className="cad-library-empty-tree">Sin categorías</p>}</div>}
+                  </section>
+                })}
+                {activeLibraries.length === 0 && <p className="cad-library-empty-tree">No hay bibliotecas activas.</p>}
               </div>
 
-              {/* Árbol de Bibliotecas ATA (Nivel 1, 2, 3) */}
-              <div className="ata-tree-container">
-                {libraryViewMode === 'ata' ? (
-                  ataTreeData.map((ataNode) => {
-                    const isExpanded = expandedAtas[ataNode.code] ?? false
-                    const isAtaSelected = ataFilter === ataNode.code
-                    return (
-                      <div key={ataNode.code} className="ata-tree-item">
-                        <div
-                          className={`ata-tree-header ${isAtaSelected ? 'active' : ''}`}
-                          onClick={() => {
-                            setExpandedAtas((prev) => ({ ...prev, [ataNode.code]: !isExpanded }))
-                            setAtaFilter(ataNode.code)
-                          }}
-                        >
-                          <span>{isExpanded ? '▾' : '▸'}</span>
-                          <strong>
-                            ATA {ataNode.code} – {ataNode.name}
-                          </strong>
-                        </div>
-                        {isExpanded && (
-                          <div className="ata-tree-children">
-                            {ataNode.levels.map((lvl) => {
-                              const isLvlActive =
-                                drawingLevel === lvl.level && ataFilter === ataNode.code
-                              return (
-                                <div
-                                  key={lvl.level}
-                                  className={`ata-level-row ${isLvlActive ? 'active' : ''}`}
-                                  onClick={() => {
-                                    setActiveDrawingLevel(lvl.level as SymbolLevel)
-                                    setAtaFilter(ataNode.code)
-                                  }}
-                                >
-                                  <span>
-                                    {isLvlActive ? '▾' : '▸'} {lvl.name}
-                                  </span>
-                                  <span className="level-count-badge">({lvl.count})</span>
-                                </div>
-                              )
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })
-                ) : (
-                  <div style={{ padding: '6px' }}>
-                    {categories.map((cat) => (
-                      <div
-                        key={cat}
-                        className={`ata-level-row ${category === cat ? 'active' : ''}`}
-                        onClick={() => setCategory(cat)}
-                      >
-                        <span>{cat}</span>
-                        <span className="level-count-badge">
-                          {cat === 'Todas'
-                            ? allSymbols.length
-                            : allSymbols.filter((s) => s.subcategory === cat).length}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Galería de símbolos SVG con miniaturas y nombres */}
+              {/* Galería de representaciones SVG asociadas a la selección */}
               <div className="symbol-gallery-panel">
                 <div className="symbol-gallery-header">
-                  <span>{libraryViewMode === 'ata' ? `Símbolos — ATA ${ataFilter} / Nivel ${drawingLevel}` : `Símbolos — Categoría ${category} / Nivel ${drawingLevel}`}</span>
+                  <span title={librarySelectionLabel}>{librarySelectionLabel}</span>
                   <span style={{ fontSize: '10px' }}>({filtered.length})</span>
                 </div>
                 <div className="symbol-grid">
-                  {filtered.slice(0, 18).map((stencil) => (
+                  {filtered.map((stencil) => (
                     <div
                       key={stencil.id}
                       className="symbol-grid-card"
@@ -1593,7 +1612,7 @@ export default function App() {
                       }
                       onClick={() => addDefinition(stencil)}
                       aria-disabled={isDesignLocked}
-                      title={`Insertar ${stencil.name} (ATA ${stencil.ata?.join(', ') || ataFilter} N${stencil.level})`}
+                      title={`Insertar ${stencil.name} · representación Nivel ${stencil.level ?? 'sin definir'} · ${stencil.catalogComponentId ?? stencil.id}`}
                     >
                       <svg viewBox={`0 0 ${stencil.width ?? 90} ${stencil.height ?? 80}`}>
                         <path
@@ -1606,8 +1625,13 @@ export default function App() {
                         />
                       </svg>
                       <span>{stencil.name}</span>
+                      <small>Nivel {stencil.level ?? 'sin definir'}</small>
                     </div>
                   ))}
+                  {!filtered.length && <div className="cad-library-empty-results" role="status">
+                    <span>{queryText ? 'No hay símbolos que coincidan con la búsqueda global.' : selectedCategoryId ? 'Esta categoría no tiene símbolos asociados.' : selectedLibraryId === 'unclassified' ? 'No hay símbolos sin clasificar.' : selectedLibraryId !== 'all' ? 'Esta biblioteca no tiene símbolos asociados.' : 'El catálogo no contiene símbolos.'}</span>
+                    {selectedLibraryId !== 'all' && <button type="button" onClick={() => { setSelectedLibraryId('all'); setSelectedCategoryId(null) }}>Ir a Todos los símbolos</button>}
+                  </div>}
                 </div>
               </div>
             </>
@@ -1821,9 +1845,6 @@ export default function App() {
           </div>
           <div className="statusbar-item">
             <span>Nivel: {drawingLevel}</span>
-          </div>
-          <div className="statusbar-item">
-            <span>ATA: {ataFilter}</span>
           </div>
           <div className="statusbar-item">
             <span>Cuadrícula: 5 mm</span>

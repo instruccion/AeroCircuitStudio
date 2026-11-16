@@ -312,3 +312,13 @@ Antes de codificar la siguiente fase, revisar ADR-003 junto con ADR-008. Los niv
 **Chrome independiente:** en contexto de prueba aislado se crearon «Generadores especiales» y «Generadores AC» bajo la categoría existente «Generadores», se renombró la subcategoría a «Generadores de corriente alterna», se recargó y se comprobó jerarquía/ID/ruta persistente. También se regresó a Todos los símbolos y se verificaron 12 definiciones. No se cambió el catálogo maestro ni se añadieron membresías. El conector Chrome intentado en esta sesión no permitió abrir una página aislada nueva; el ajuste más reciente de contraer/expandir quedó verificado automáticamente, no repetido en navegador. La evidencia de navegador no sustituye la aceptación manual del usuario.
 
 **Estado:** implementación técnica lista para aceptación manual; LIB-02 continúa abierta hasta que el usuario complete el recorrido indicado en `docs/REGISTRO_ACEPTACION_FUNCIONAL.md`. No avanzar a mover/archivar categorías (L2.2.2) sin aprobación expresa.
+
+## CAD-LIB-01 — Integración del registro de bibliotecas en CAD (2026-11-15)
+
+**Implementado:** la pestaña Biblioteca del CAD usa `localLibraryRepository` y el mismo `LibraryRegistry` que ComponentStudio. El árbol presenta Todos los símbolos, Sin clasificar, bibliotecas activas y categorías anidadas con conteos derivados de membresías. La búsqueda con texto busca globalmente en el catálogo; al navegar se muestran todas las representaciones existentes de los componentes que pertenecen al destino seleccionado. Cambios del registro se reflejan mediante `LIBRARY_REGISTRY_UPDATED_EVENT` y cambios de otra pestaña mediante `storage`. No se aplica restricción por ATA o nivel de hoja. La inserción conserva la identidad maestra, revisión, terminales y representación/variante escogida.
+
+**Automated gate:** la prueba de interfaz cubre árbol compartido, categorías/subcategorías, conteos, estado Sin clasificar, búsqueda global, variantes y la inserción de una representación Nivel 2 en una hoja Nivel 1 sin alterar el registro del catálogo maestro. Resultados completos de `npm test`, `npm run build`, `npm run lint` y `git diff --check` se registran en el registro de aceptación para este incremento.
+
+**Chrome independiente:** comprobados árbol y bibliotecas, membresía Eléctrica/Interruptores, variantes existentes Nivel 2/Nivel 3 e inserción de una variante Nivel 2 en una hoja Nivel 1. Evidencia visual: `%TEMP%\AeroCircuitStudio-CAD-LIB-01-Chrome.png`. La aceptación manual del usuario sigue pendiente.
+
+**Fuera de alcance:** clasificar y navegar documentos/esquemas/hojas por ATA en la pestaña Proyecto. No alterar documentos antiguos ni migrar sus metadatos. No avanzar a CAD-PROY-ATA sin instrucción y aceptación de CAD-LIB-01.
