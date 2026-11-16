@@ -49,6 +49,9 @@ suite('MariaDB 11.4.9 integration DB-02 (synthetic records only)',()=>{
     expect(create.statusCode).toBe(201)
     const firstReceipt=create.json()
     expect(firstReceipt.rowVersion).toBe(2)
+    await pool.execute('UPDATE component_terminals SET role_name=? WHERE revision_id=? AND terminal_id=\'P1\'',['reviewed inlet',revision1])
+    const [draftEditRows]=await pool.execute<any[]>('SELECT role_name FROM component_terminals WHERE revision_id=? AND terminal_id=\'P1\'',[revision1])
+    expect(draftEditRows[0].role_name).toBe('reviewed inlet')
     const recovered1=await app.inject({method:'GET',url:`/api/v1/components/${componentId}/revisions/${revision1}`})
     expect(recovered1.statusCode).toBe(200)
     expect(recovered1.json().representations[0].geometry).toEqual(first.representations[0].geometry)
@@ -62,10 +65,28 @@ suite('MariaDB 11.4.9 integration DB-02 (synthetic records only)',()=>{
     expect(stillFirst.json().representations[0].geometry).toEqual(first.representations[0].geometry)
     const current=await app.inject({method:'POST',url:`/api/v1/components/${componentId}/revisions`,payload:{componentId,code:`DB02TEST-${suffix}`,expectedRowVersion:2,revision:revision(`${componentId}-r3`,3,`${componentId}-L3-r3`,{path:'M 0 0'} )}})
     expect(current.statusCode).toBe(409)
-    await expect(pool.execute('UPDATE component_revisions SET lifecycle=\'modified\' WHERE revision_id=?',[revision1])).rejects.toMatchObject({code:'ER_SIGNAL_EXCEPTION'})
     const [countRows]=await pool.execute<any[]>('SELECT COUNT(*) AS count FROM component_revisions WHERE component_id=?',[componentId])
     expect(Number(countRows[0].count)).toBe(2)
     expect(firstReceipt.contentSha256).toMatch(/^[a-f0-9]{64}$/)
+
+    await pool.execute('UPDATE component_revisions SET lifecycle=\'published\' WHERE revision_id=?',[revision1])
+    await expect(pool.execute('UPDATE component_revisions SET lifecycle=\'draft\' WHERE revision_id=?',[revision1])).rejects.toMatchObject({code:'ER_SIGNAL_EXCEPTION'})
+    await expect(pool.execute('DELETE FROM component_revisions WHERE revision_id=?',[revision1])).rejects.toMatchObject({code:'ER_SIGNAL_EXCEPTION'})
+
+    const guardedOperations=[
+      ['component_representations','UPDATE component_representations SET width=width WHERE representation_id=?',[representation1],'INSERT INTO component_representations(representation_id,component_id,revision_id,symbol_level,variant_id,width,height,geometry_json,geometry_sha256) VALUES(?,?,?,3,?,80,50,?,?)',[`${representation1}-extra`,componentId,revision1,`${representation1}-extra-variant`,'{}','0'.repeat(64)]],
+      ['component_terminals','UPDATE component_terminals SET role_name=role_name WHERE revision_id=? AND terminal_id=\'P1\'',[revision1],'INSERT INTO component_terminals(revision_id,terminal_id,domain,interface_id,direction,role_name,properties_json) VALUES(?,\'P3\',\'hydraulic\',\'hydraulic_line\',\'passive\',\'test\',\'{}\')',[revision1]],
+      ['component_terminal_positions','UPDATE component_terminal_positions SET x=x WHERE revision_id=? AND representation_id=? AND terminal_id=\'P1\'',[revision1,representation1],'INSERT INTO component_terminal_positions(revision_id,representation_id,terminal_id,x,y) VALUES(?,?,\'P1\',1,1)',[revision1,representation1]],
+      ['component_operational_states','UPDATE component_operational_states SET label=label WHERE revision_id=? AND state_id=\'off\'',[revision1],'INSERT INTO component_operational_states(revision_id,state_id,label,state_kind,is_initial,state_json) VALUES(?,\'test-state\',\'Test\',\'discrete\',FALSE,\'{}\')',[revision1]],
+      ['component_state_transitions','UPDATE component_state_transitions SET transition_json=transition_json WHERE revision_id=? AND transition_id=?',[revision1,`${revision1}-turn-on`],'INSERT INTO component_state_transitions(revision_id,transition_id,from_state_id,to_state_id,transition_json) VALUES(?,?,\'off\',\'on\',\'{}\')',[revision1,`${revision1}-test-transition`]],
+    ] as const
+    for(const [table,updateSql,updateParams,insertSql,insertParams] of guardedOperations){
+      await expect(pool.execute(updateSql,updateParams)).rejects.toMatchObject({code:'ER_SIGNAL_EXCEPTION'})
+      await expect(pool.execute(insertSql,insertParams)).rejects.toMatchObject({code:'ER_SIGNAL_EXCEPTION'})
+      const deleteSql=table==='component_representations'?'DELETE FROM component_representations WHERE representation_id=?':table==='component_terminals'?'DELETE FROM component_terminals WHERE revision_id=? AND terminal_id=\'P1\'':table==='component_terminal_positions'?'DELETE FROM component_terminal_positions WHERE revision_id=? AND representation_id=? AND terminal_id=\'P1\'':table==='component_operational_states'?'DELETE FROM component_operational_states WHERE revision_id=? AND state_id=\'off\'':'DELETE FROM component_state_transitions WHERE revision_id=? AND transition_id=?'
+      const deleteParams=table==='component_representations'?[representation1]:table==='component_terminal_positions'?[revision1,representation1]:table==='component_state_transitions'?[revision1,`${revision1}-turn-on`]:[revision1]
+      await expect(pool.execute(deleteSql,deleteParams)).rejects.toMatchObject({code:'ER_SIGNAL_EXCEPTION'})
+    }
   })
 
   it('organiza el mismo componente en categorías sin alterar identidad y detecta versión concurrente',async()=>{
