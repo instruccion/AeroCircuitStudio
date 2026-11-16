@@ -5,11 +5,14 @@ build/
 coverage/
 .vite/
 *.tsbuildinfo
+api/node_modules/
+api/dist/
 
 # Credenciales y configuraciones sensibles
 .env
 .env.*
 !.env.example
+api/.env
 *.pem
 *.key
 *.p12
@@ -20,6 +23,7 @@ coverage/
 *.sqlite3
 *.db
 *.sql
+!api/migrations/*.sql
 *.bak
 *.zip
 *.rar
@@ -46,3 +50,5 @@ local-projects/
 # Configuración local
 .vscode/settings.json
 .idea/
+api/recovery/0001-partial-schema-snapshot.json
+!api/recovery/0001-partial-trigger-recovery.sql
