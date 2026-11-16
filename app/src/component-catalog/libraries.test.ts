@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CATALOG_STORAGE_KEY } from './catalog'
-import { addLibraryMemberships, assertValidLibraryRegistry, createLibrary, DEFAULT_LIBRARY_REGISTRY, LIBRARY_REGISTRY_STORAGE_KEY, localLibraryRepository, removeLibraryMembership, renameLibrary } from './libraries'
+import { addLibraryMemberships, assertValidLibraryRegistry, createLibrary, createLibraryCategory, DEFAULT_LIBRARY_REGISTRY, LIBRARY_REGISTRY_STORAGE_KEY, localLibraryRepository, removeLibraryMembership, renameLibrary, renameLibraryCategory } from './libraries'
 
 beforeEach(() => localStorage.clear())
 afterEach(() => localStorage.clear())
@@ -76,6 +76,50 @@ describe('registro organizativo de bibliotecas', () => {
     expect(removed.memberships).toEqual([second])
     expect(removed.libraries).toEqual(registry.libraries)
     expect(removed.categories).toEqual(registry.categories)
+  })
+
+  it('crea categorías y subcategorías configurables y renombra preservando IDs, hijos y membresías', () => {
+    const registry = structuredClone(DEFAULT_LIBRARY_REGISTRY)
+    const electricalId = 'library-electrical'
+    const generators = registry.categories.find((item) => item.libraryId === electricalId && item.name === 'Generadores')!
+    const originalMembership = { symbolDefinitionId: 'switch-master', libraryId: electricalId, categoryId: generators.id }
+    registry.memberships.push(originalMembership)
+
+    const root = createLibraryCategory(registry, { libraryId: electricalId, parentId: null, name: ' Generadores   especiales ' })
+    const child = createLibraryCategory(root, { libraryId: electricalId, parentId: generators.id, name: 'Generadores AC' })
+    const stableId = child.categories.find((item) => item.name === 'Generadores AC')!.id
+    const renamed = renameLibraryCategory(child, stableId, 'Generadores de corriente alterna')
+
+    expect(renamed.categories.find((item) => item.id === stableId)).toMatchObject({ id: stableId, libraryId: electricalId, parentId: generators.id, name: 'Generadores de corriente alterna' })
+    expect(renamed.categories.find((item) => item.name === 'Generadores especiales')?.parentId).toBeNull()
+    expect(renamed.memberships).toEqual([originalMembership])
+    expect(renamed.categories.find((item) => item.id === generators.id)).toEqual(generators)
+  })
+
+  it('rechaza nombres duplicados de hermanos ignorando mayúsculas y espacios', () => {
+    const registry = structuredClone(DEFAULT_LIBRARY_REGISTRY)
+    const generators = registry.categories.find((item) => item.name === 'Generadores')!
+    const withCategory = createLibraryCategory(registry, { libraryId: generators.libraryId, parentId: generators.id, name: 'Generadores AC' })
+    const withSibling = createLibraryCategory(withCategory, { libraryId: generators.libraryId, parentId: generators.id, name: 'Generadores DC' })
+
+    expect(() => createLibraryCategory(withSibling, { libraryId: generators.libraryId, parentId: generators.id, name: ' generadoresac ' })).toThrow(/Ya existe una categoría/)
+    expect(() => renameLibraryCategory(withSibling, withCategory.categories.at(-1)!.id, ' GENERADORESDC ')).toThrow(/Ya existe una categoría/)
+    expect(() => createLibraryCategory(withSibling, { libraryId: 'library-electronic', parentId: generators.id, name: 'Categoría inválida' })).toThrow(/pertenecer/)
+    expect(() => createLibraryCategory(withSibling, { libraryId: 'missing-library', parentId: null, name: 'Categoría inválida' })).toThrow(/biblioteca activa/)
+  })
+
+  it('rechaza jerarquías cíclicas y conserva el esquema v1', () => {
+    const registry = structuredClone(DEFAULT_LIBRARY_REGISTRY)
+    const first = createLibraryCategory(registry, { libraryId: 'library-electrical', parentId: null, name: 'Nivel raíz' })
+    const second = createLibraryCategory(first, { libraryId: 'library-electrical', parentId: first.categories.at(-1)!.id, name: 'Nivel hijo' })
+    const rootId = first.categories.at(-1)!.id
+    const childId = second.categories.at(-1)!.id
+    const cyclic = { ...second, categories: second.categories.map((item) => item.id === rootId ? { ...item, parentId: childId } : item) }
+
+    expect(() => assertValidLibraryRegistry(cyclic)).toThrow(/Ciclo en la jerarquía/)
+    expect(second.schemaVersion).toBe(1)
+    expect(() => localLibraryRepository.save(second)).not.toThrow()
+    expect(localLibraryRepository.load()).toEqual(second)
   })
 
   it('rechaza un registro local inválido sin sobrescribir los datos recuperados', () => {

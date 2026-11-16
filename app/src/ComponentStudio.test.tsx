@@ -14,7 +14,7 @@ describe('Estudio de Componentes', () => {
     expect(screen.getByText('12 componentes')).toBeTruthy()
     expect(screen.getByRole('button', { name: /Todos los símbolos/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: /Sin clasificar/ }).textContent).toContain('12')
-    expect(screen.getByRole('button', { name: /Eléctrica/ })).toBeTruthy()
+    expect(document.querySelector('.cs-library-select')?.textContent).toContain('Eléctrica')
 
     fireEvent.click(screen.getByRole('button', { name: '＋ Nueva biblioteca' }))
     fireEvent.change(screen.getByLabelText('Nombre de biblioteca'), { target: { value: 'Biblioteca de Ensayo' } })
@@ -24,7 +24,7 @@ describe('Estudio de Componentes', () => {
     const initial = JSON.parse(localStorage.getItem(LIBRARY_REGISTRY_STORAGE_KEY)!) as { libraries: Array<{ id: string; name: string; description: string | null }> }
     const created = initial.libraries.find((item) => item.name === 'Biblioteca de Ensayo')!
     expect(created.description).toBe('Prueba de persistencia')
-    expect(screen.getByRole('button', { name: /Biblioteca de Ensayo/ })).toBeTruthy()
+    expect([...document.querySelectorAll('.cs-library-select')].some((item) => item.textContent?.includes('Biblioteca de Ensayo'))).toBe(true)
     expect(screen.getByText(/No hay símbolos asociados/)).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Renombrar biblioteca' }))
@@ -38,7 +38,7 @@ describe('Estudio de Componentes', () => {
     unmount()
     render(<ComponentStudio onBack={() => undefined}/> )
     fireEvent.click(screen.getByRole('button', { name: /Todos los símbolos/ }))
-    expect(screen.getByRole('button', { name: /Ensayo Eléctrico/ })).toBeTruthy()
+    expect([...document.querySelectorAll('.cs-library-select')].some((item) => item.textContent?.includes('Ensayo Eléctrico'))).toBe(true)
     expect(document.querySelectorAll('.cs-list button')).toHaveLength(12)
   })
 
@@ -152,6 +152,56 @@ describe('Estudio de Componentes', () => {
     expect(Array.from(document.querySelectorAll('.cs-location-row span')).map((node) => node.textContent)).toEqual([
       'Eléctrica / Interruptores', 'Eléctrica / Relés', 'Electrónica / Resistencias',
     ])
+  })
+
+  it('crea y renombra categorías y subcategorías en la interfaz, persiste la jerarquía y conserva asociaciones y catálogo', () => {
+    const catalogBefore = localComponentRepository.load()
+    const existingMembership = { symbolDefinitionId: 'spst-switch', libraryId: 'library-electrical', categoryId: 'library-electrical:1' }
+    localLibraryRepository.save({ ...structuredClone(DEFAULT_LIBRARY_REGISTRY), memberships: [existingMembership] }, new Set(catalogBefore.components.map((item) => item.id)))
+    const { unmount } = render(<ComponentStudio onBack={() => undefined}/> )
+
+    fireEvent.click(document.querySelector('.cs-library-tree-item details summary')!)
+    fireEvent.click(screen.getByRole('button', { name: 'Nueva categoría en Eléctrica' }))
+    fireEvent.change(screen.getByLabelText('Nombre de categoría'), { target: { value: 'Generadores especiales' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar categoría' }))
+    const newRoot = localLibraryRepository.load().categories.find((item) => item.name === 'Generadores especiales')!
+    expect(newRoot.parentId).toBeNull()
+    expect(document.querySelector('.cs-category-select')?.textContent).toContain('Interruptores')
+    expect([...document.querySelectorAll('.cs-category-select')].some((item) => item.textContent?.includes('Generadores especiales'))).toBe(true)
+
+    const generators = [...document.querySelectorAll<HTMLButtonElement>('.cs-category-select')].find((item) => item.textContent?.startsWith('Generadores') && !item.textContent.includes('especiales'))!
+    const generatorsId = localLibraryRepository.load().categories.find((item) => item.name === 'Generadores')!.id
+    fireEvent.click(generators)
+    fireEvent.click(screen.getByRole('button', { name: 'Nueva subcategoría de Generadores' }))
+    fireEvent.change(screen.getByLabelText('Nombre de categoría'), { target: { value: 'Generadores AC' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar categoría' }))
+    const child = localLibraryRepository.load().categories.find((item) => item.name === 'Generadores AC')!
+    expect(child.parentId).toBe(generatorsId)
+    expect(document.querySelector('.cs-category-children')?.textContent).toContain('Generadores AC')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Renombrar categoría' }))
+    expect(screen.getByText(`ID estable: ${child.id}`)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Nombre de categoría'), { target: { value: 'Generadores de corriente alterna' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar categoría' }))
+    expect(localLibraryRepository.load().categories.find((item) => item.id === child.id)).toMatchObject({ id: child.id, parentId: child.parentId, name: 'Generadores de corriente alterna' })
+    expect(localLibraryRepository.load().memberships).toEqual([existingMembership])
+    expect(localComponentRepository.load().components).toEqual(catalogBefore.components)
+    expect(localStorage.getItem(CATALOG_STORAGE_KEY)).toBeNull()
+
+    unmount()
+    render(<ComponentStudio onBack={() => undefined}/> )
+    fireEvent.click(screen.getByText(/Categorías \(8\)/))
+    fireEvent.click(screen.getByRole('button', { name: 'Expandir Generadores' }))
+    const persistedChild = [...document.querySelectorAll<HTMLButtonElement>('.cs-category-select')].find((item) => item.textContent?.startsWith('Generadores de corriente alterna'))!
+    expect(persistedChild).toBeTruthy()
+    fireEvent.click(persistedChild)
+    expect(screen.getByLabelText('Ruta de navegación').textContent).toContain('Eléctrica / Generadores / Generadores de corriente alterna')
+    fireEvent.click(screen.getByRole('button', { name: 'Contraer Generadores' }))
+    expect([...document.querySelectorAll('.cs-category-select')].some((item) => item.textContent?.includes('Generadores de corriente alterna'))).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Expandir Generadores' }))
+    expect([...document.querySelectorAll('.cs-category-select')].some((item) => item.textContent?.includes('Generadores de corriente alterna'))).toBe(true)
+    expect(localLibraryRepository.load().categories.find((item) => item.id === newRoot.id)?.id).toBe(newRoot.id)
+    expect(localLibraryRepository.load().memberships).toEqual([existingMembership])
   })
 
   it('presenta el catálogo genérico y permite crear una definición en borrador', () => {

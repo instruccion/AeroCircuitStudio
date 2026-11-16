@@ -12,7 +12,7 @@ import { parseSafeSvgGeometry } from './component-catalog/svg-import'
 import { appendGraphicRepresentation, replaceGraphicRepresentation } from './component-catalog/vector-clipboard'
 import { groupPathForChild } from './component-catalog/vector-groups'
 import { DEFAULT_GRAPHIC_STROKE, splitSvgSubpaths, svgDashArray } from './component-catalog/vector-geometry'
-import { addLibraryMemberships, createLibrary, DEFAULT_LIBRARY_REGISTRY, localLibraryRepository, removeLibraryMembership, renameLibrary } from './component-catalog/libraries'
+import { addLibraryMemberships, createLibrary, createLibraryCategory, DEFAULT_LIBRARY_REGISTRY, localLibraryRepository, removeLibraryMembership, renameLibrary, renameLibraryCategory } from './component-catalog/libraries'
 import type { LibraryCategory, LibraryMembership, LibraryRegistry } from './component-catalog/libraries'
 import './ComponentStudio.css'
 
@@ -147,6 +147,10 @@ export default function ComponentStudio({ onBack }: { onBack: () => void }) {
   const [libraryForm, setLibraryForm] = useState<{ libraryId: string | null } | null>(null)
   const [libraryName, setLibraryName] = useState('')
   const [libraryDescription, setLibraryDescription] = useState('')
+  const [categoryForm, setCategoryForm] = useState<{ categoryId: string | null; libraryId: string; parentId: string | null } | null>(null)
+  const [categoryName, setCategoryName] = useState('')
+  const [categoryFormError, setCategoryFormError] = useState<string | null>(null)
+  const [expandedCategoryIds, setExpandedCategoryIds] = useState<Set<string>>(() => new Set())
   const [dirty, setDirty] = useState(false)
   const [labMode, setLabMode] = useState(false)
   const [editorVisualState, setEditorVisualState] = useState('base')
@@ -242,6 +246,34 @@ export default function ComponentStudio({ onBack }: { onBack: () => void }) {
     if (!library) return
     setLibraryName(library.name); setLibraryDescription(library.description ?? ''); setLibraryForm({ libraryId })
   }
+  const beginCreateCategory = (libraryId: string, parentId: string | null = null) => {
+    if (libraryRegistryError) return
+    setLibraryForm(null)
+    setCategoryName(''); setCategoryFormError(null)
+    setCategoryForm({ categoryId: null, libraryId, parentId })
+    setSelectedLibraryId(libraryId); setSelectedCategoryId(parentId)
+  }
+  const beginRenameCategory = (category: LibraryCategory) => {
+    if (libraryRegistryError) return
+    setLibraryForm(null)
+    setCategoryName(category.name); setCategoryFormError(null)
+    setCategoryForm({ categoryId: category.id, libraryId: category.libraryId, parentId: category.parentId })
+  }
+  const submitCategoryForm = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!categoryForm || libraryRegistryError) return
+    try {
+      const next = categoryForm.categoryId
+        ? renameLibraryCategory(libraryRegistry, categoryForm.categoryId, categoryName)
+        : createLibraryCategory(libraryRegistry, { libraryId: categoryForm.libraryId, parentId: categoryForm.parentId, name: categoryName })
+      const savedCategoryId = categoryForm.categoryId ?? next.categories[next.categories.length - 1]!.id
+      localLibraryRepository.save(next, new Set(catalog.components.map((item) => item.id)))
+      setLibraryRegistry(next); setSelectedLibraryId(categoryForm.libraryId); setSelectedCategoryId(savedCategoryId)
+      if (categoryForm.parentId) setExpandedCategoryIds((current) => new Set(current).add(categoryForm.parentId!))
+      setCategoryForm(null); setCategoryName(''); setCategoryFormError(null)
+      setLibraryNotice(categoryForm.categoryId ? 'Categoría renombrada; sus asociaciones y subcategorías se conservaron.' : 'Categoría guardada en este navegador.')
+    } catch (error) { setCategoryFormError(error instanceof Error ? error.message : 'No se pudo guardar la categoría.') }
+  }
   const submitLibraryForm = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     try {
@@ -332,6 +364,21 @@ export default function ComponentStudio({ onBack }: { onBack: () => void }) {
     })
     setNotice(next ? `Editando variante de Nivel ${level}` : `Nivel ${level} sin variante; lienzo vacío para crear una representación distinta`)
   }
+  const renderCategoryNodes = (libraryId: string, parentId: string | null, depth = 0): ReactNode => libraryRegistry.categories
+    .filter((item) => item.libraryId === libraryId && item.parentId === parentId)
+    .sort((a, b) => a.order - b.order)
+    .map((category) => {
+      const children = libraryRegistry.categories.filter((item) => item.parentId === category.id).sort((a, b) => a.order - b.order)
+      const expanded = expandedCategoryIds.has(category.id)
+      return <div className="cs-category-branch" key={category.id}>
+        <div className="cs-category-row" style={{ paddingLeft: `${depth * 11}px` }}>
+          {children.length > 0 ? <button type="button" className="cs-category-toggle" aria-label={`${expanded ? 'Contraer' : 'Expandir'} ${category.name}`} aria-expanded={expanded} onClick={() => setExpandedCategoryIds((currentIds) => { const next = new Set(currentIds); if (next.has(category.id)) next.delete(category.id); else next.add(category.id); return next })}>{expanded ? '▾' : '▸'}</button> : <span className="cs-category-spacer"/>}
+          <button type="button" className="cs-category-select" aria-pressed={selectedCategoryId === category.id} onClick={() => { setSelectedLibraryId(libraryId); setSelectedCategoryId(category.id) }}>{category.name}<b>{countInCategory(category.id)}</b></button>
+          {selectedCategoryId === category.id && <div className="cs-category-row-actions"><button type="button" aria-label={`Nueva subcategoría de ${category.name}`} title="Nueva subcategoría" disabled={Boolean(libraryRegistryError)} onClick={() => beginCreateCategory(category.libraryId, category.id)}>＋</button><button type="button" aria-label="Renombrar categoría" title="Renombrar categoría" disabled={Boolean(libraryRegistryError)} onClick={() => beginRenameCategory(category)}>✎</button></div>}
+        </div>
+        {children.length > 0 && expanded && <div className="cs-category-children">{renderCategoryNodes(libraryId, category.id, depth + 1)}</div>}
+      </div>
+    })
   if (!record || !revision) return <div className="component-studio"><header className="cs-header"><button onClick={onBack}>← Editor CAD</button><b>ESTUDIO DE COMPONENTES</b><button className="cs-primary" onClick={newComponent}>＋ Nuevo componente</button></header><div className="cs-empty">Catálogo vacío · crea un componente para iniciar</div></div>
   if (labMode) return <ComponentLab record={record} revision={revision} onBack={() => setLabMode(false)} />
 
@@ -353,12 +400,7 @@ export default function ComponentStudio({ onBack }: { onBack: () => void }) {
               const categories = libraryRegistry.categories.filter((item) => item.libraryId === library.id).sort((a, b) => a.order - b.order)
               return <section key={library.id} className="cs-library-tree-item">
                 <button className="cs-library-select" aria-pressed={selectedLibraryId === library.id && selectedCategoryId === null} onClick={() => { setSelectedLibraryId(library.id); setSelectedCategoryId(null) }}><span>▸</span>{library.name}<b>{countInLibrary(library.id)}</b></button>
-                <details open={selectedCategory?.libraryId === library.id}><summary>Categorías ({categories.length})</summary><div className="cs-category-list">{categories.map((category) => {
-                  let depth = 0
-                  let parentId = category.parentId
-                  while (parentId) { depth += 1; parentId = libraryRegistry.categories.find((item) => item.id === parentId)?.parentId ?? null }
-                  return <button key={category.id} type="button" className="cs-category-select" style={{ marginLeft: `${depth * 10}px` }} aria-pressed={selectedCategoryId === category.id} onClick={() => { setSelectedLibraryId(library.id); setSelectedCategoryId(category.id) }}>{category.name}<b>{countInCategory(category.id)}</b></button>
-                })}</div></details>
+                <details open={selectedCategory?.libraryId === library.id || categoryForm?.libraryId === library.id}><summary>Categorías ({categories.length})</summary><div className="cs-category-list">{renderCategoryNodes(library.id, null)}<button type="button" className="cs-category-add-root" aria-label={`Nueva categoría en ${library.name}`} disabled={Boolean(libraryRegistryError)} onClick={() => beginCreateCategory(library.id)}>＋ Nueva categoría</button></div></details>
               </section>
             })}
           </div>
@@ -366,6 +408,14 @@ export default function ComponentStudio({ onBack }: { onBack: () => void }) {
             <button type="button" onClick={beginCreateLibrary} disabled={Boolean(libraryRegistryError)}>＋ Nueva biblioteca</button>
             {selectedLibrary && <button type="button" onClick={() => beginRenameLibrary(selectedLibrary.id)} disabled={Boolean(libraryRegistryError)}>Renombrar biblioteca</button>}
           </div>
+          {categoryForm && <form className="cs-library-form cs-category-form" aria-label={categoryForm.categoryId ? 'Renombrar categoría' : categoryForm.parentId ? 'Crear subcategoría' : 'Crear categoría'} onSubmit={submitCategoryForm}>
+            <strong>{categoryForm.categoryId ? 'Renombrar categoría' : categoryForm.parentId ? 'Nueva subcategoría' : 'Nueva categoría'}</strong>
+            {categoryForm.categoryId && <small>ID estable: {categoryForm.categoryId}</small>}
+            <label>Nombre de categoría<input aria-label="Nombre de categoría" autoFocus required maxLength={100} value={categoryName} onChange={(event) => { setCategoryName(event.target.value); setCategoryFormError(null) }}/></label>
+            {categoryForm.categoryId ? <div className="cs-category-context"><span>Biblioteca: {libraryRegistry.libraries.find((item) => item.id === categoryForm.libraryId)?.name}</span><span>Padre: {categoryForm.parentId ? libraryRegistry.categories.find((item) => item.id === categoryForm.parentId)?.name : 'Raíz'}</span></div> : <><label>Biblioteca de pertenencia<select aria-label="Biblioteca de pertenencia" value={categoryForm.libraryId} onChange={(event) => setCategoryForm((current) => current ? { ...current, libraryId: event.target.value, parentId: null } : current)}>{activeLibraries.map((library) => <option key={library.id} value={library.id}>{library.name}</option>)}</select></label><label>Categoría padre opcional<select aria-label="Categoría padre opcional" value={categoryForm.parentId ?? ''} onChange={(event) => setCategoryForm((current) => current ? { ...current, parentId: event.target.value || null } : current)}><option value="">Sin categoría padre (raíz)</option>{libraryRegistry.categories.filter((item) => item.libraryId === categoryForm.libraryId).sort((a, b) => a.order - b.order).map((category) => <option key={category.id} value={category.id}>{getLibraryCategoryPath(libraryRegistry, category).replace(`${libraryRegistry.libraries.find((item) => item.id === categoryForm.libraryId)?.name} / `, '')}</option>)}</select></label></>}
+            {categoryFormError && <p className="cs-category-error" role="alert">{categoryFormError}</p>}
+            <div><button type="submit">Guardar categoría</button><button type="button" onClick={() => { setCategoryForm(null); setCategoryFormError(null) }}>Cancelar</button></div>
+          </form>}
           {libraryForm && <form className="cs-library-form" aria-label={libraryForm.libraryId ? 'Renombrar biblioteca' : 'Crear biblioteca'} onSubmit={submitLibraryForm}>
             <strong>{libraryForm.libraryId ? 'Renombrar biblioteca' : 'Nueva biblioteca'}</strong>
             {libraryForm.libraryId && <small>ID estable: {libraryForm.libraryId}</small>}

@@ -16,6 +16,12 @@ export interface LibraryCategory {
   order: number
 }
 
+export interface NewLibraryCategory {
+  libraryId: string
+  parentId: string | null
+  name: string
+}
+
 export interface LibraryMembership {
   symbolDefinitionId: string
   libraryId: string
@@ -56,6 +62,17 @@ function expectText(value: unknown, message: string, maxLength = 200): asserts v
   if (typeof value !== 'string' || !value.trim() || value.length > maxLength) throw new Error(message)
 }
 
+function categoryNameKey(name: string): string {
+  return name.normalize('NFKC').replace(/\s+/g, '').toLocaleLowerCase('es')
+}
+
+function assertUniqueSiblingName(categories: LibraryCategory[], libraryId: string, parentId: string | null, name: string, exceptId?: string): void {
+  const key = categoryNameKey(name)
+  if (categories.some((item) => item.id !== exceptId && item.libraryId === libraryId && item.parentId === parentId && categoryNameKey(item.name) === key)) {
+    throw new Error('Ya existe una categoría con ese nombre bajo el mismo padre (sin distinguir mayúsculas ni espacios).')
+  }
+}
+
 export function assertValidLibraryRegistry(value: unknown, knownSymbolDefinitionIds?: ReadonlySet<string>): asserts value is LibraryRegistry {
   expectRecord(value, 'El registro de bibliotecas debe ser un objeto JSON.')
   if (value.schemaVersion !== 1 || !Array.isArray(value.libraries) || !Array.isArray(value.categories) || !Array.isArray(value.memberships)) {
@@ -87,6 +104,12 @@ export function assertValidLibraryRegistry(value: unknown, knownSymbolDefinition
     if (categoryIds.has(item.id)) throw new Error(`ID de categoría duplicado: ${item.id}`)
     categoryIds.add(item.id)
     categoryParents.set(item.id, item.parentId)
+  }
+  const siblingNames = new Set<string>()
+  for (const item of value.categories) {
+    const key = `${item.libraryId}\u0000${item.parentId ?? ''}\u0000${categoryNameKey(item.name)}`
+    if (siblingNames.has(key)) throw new Error(`Nombre de categoría duplicado bajo el mismo padre: ${item.name}.`)
+    siblingNames.add(key)
   }
   for (const item of value.categories) {
     if (item.parentId !== null && !categoryIds.has(item.parentId)) throw new Error(`Categoría padre inexistente en ${item.id}.`)
@@ -153,6 +176,30 @@ export function renameLibrary(registry: LibraryRegistry, libraryId: string, name
   if (description.length > 1000) throw new Error('La descripción no puede superar 1000 caracteres.')
   if (!registry.libraries.some((item) => item.id === libraryId)) throw new Error('No se encontró la biblioteca que se desea renombrar.')
   const next = { ...registry, libraries: registry.libraries.map((item) => item.id === libraryId ? { ...item, name: trimmedName, description: description.trim() || null } : item) }
+  assertValidLibraryRegistry(next)
+  return next
+}
+
+export function createLibraryCategory(registry: LibraryRegistry, input: NewLibraryCategory): LibraryRegistry {
+  const name = input.name.trim().replace(/\s+/g, ' ')
+  if (!name || name.length > 100) throw new Error('El nombre de categoría debe contener entre 1 y 100 caracteres.')
+  if (!registry.libraries.some((item) => item.id === input.libraryId && item.status === 'active')) throw new Error('No se encontró una biblioteca activa para la categoría.')
+  if (input.parentId !== null && !registry.categories.some((item) => item.id === input.parentId && item.libraryId === input.libraryId)) throw new Error('La categoría padre debe pertenecer a la biblioteca seleccionada.')
+  assertUniqueSiblingName(registry.categories, input.libraryId, input.parentId, name)
+  const siblings = registry.categories.filter((item) => item.libraryId === input.libraryId && item.parentId === input.parentId)
+  const category: LibraryCategory = { id: `category-${crypto.randomUUID()}`, libraryId: input.libraryId, parentId: input.parentId, name, order: siblings.reduce((max, item) => Math.max(max, item.order), -1) + 1 }
+  const next = { ...registry, categories: [...registry.categories, category] }
+  assertValidLibraryRegistry(next)
+  return next
+}
+
+export function renameLibraryCategory(registry: LibraryRegistry, categoryId: string, nextName: string): LibraryRegistry {
+  const name = nextName.trim().replace(/\s+/g, ' ')
+  if (!name || name.length > 100) throw new Error('El nombre de categoría debe contener entre 1 y 100 caracteres.')
+  const category = registry.categories.find((item) => item.id === categoryId)
+  if (!category) throw new Error('No se encontró la categoría que se desea renombrar.')
+  assertUniqueSiblingName(registry.categories, category.libraryId, category.parentId, name, categoryId)
+  const next = { ...registry, categories: registry.categories.map((item) => item.id === categoryId ? { ...item, name } : item) }
   assertValidLibraryRegistry(next)
   return next
 }

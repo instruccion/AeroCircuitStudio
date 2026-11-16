@@ -27,13 +27,15 @@ Este registro separa estado de implementación, prueba automatizada y aceptació
 
 ### LIB-02 — Crear y reorganizar categorías y subcategorías
 
-- **Descripción:** editar jerarquías de categorías dentro de una biblioteca.
-- **Estado:** pendiente.
-- **Archivos afectados:** no implementado; modelo de datos previsto en `app/src/component-catalog/libraries.ts`.
-- **Commit relacionado:** ninguno.
-- **Reproducción:** abrir una biblioteca, crear categoría y subcategoría, reordenarlas y volver a abrir.
-- **Resultado de pruebas:** no ejecutadas; L2.1 solo muestra las categorías iniciales.
+- **Descripción:** crear categorías y subcategorías, renombrarlas, navegar el árbol jerárquico y conservar IDs/asociaciones tras recargar. Mover y archivar categorías están expresamente fuera de L2.2.1.
+- **Estado:** implementación L2.2.1 lista; pruebas automatizadas y Chrome aislado completados; aceptación manual del usuario pendiente.
+- **Archivos afectados:** `app/src/component-catalog/libraries.ts`, `app/src/component-catalog/libraries.test.ts`, `app/src/ComponentStudio.tsx`, `app/src/ComponentStudio.test.tsx`, `app/src/ComponentStudio.css`, `docs/REGISTRO_ACEPTACION_FUNCIONAL.md`, `docs/PLAN_INCREMENTAL.md`.
+- **Commit relacionado:** commit específico L2.2.1 de la entrega actual.
+- **Reproducción:** seleccionar Eléctrica → ＋ Nueva categoría → crear «Generadores especiales»; seleccionar Generadores → ＋ Nueva subcategoría → crear «Generadores AC»; renombrarla a «Generadores de corriente alterna»; recargar y verificar jerarquía, IDs y asociaciones. Confirmar que no se creó una categoría raíz duplicada «Generadores».
+- **Resultado de pruebas:** `npm test -- --run` — 137 pruebas en 20 archivos pasan; `npm run build` pasa con aviso de chunk JS de 1,041.25 kB (>500 kB); `npm run lint` pasa; `git diff --check` pasa con avisos informativos LF/CRLF. Las pruebas cubren creación, normalización de duplicados entre hermanos, padres inválidos, preservación de IDs/jerarquía/membresías, persistencia al remontar y expansión/contracción del árbol. Chrome aislado ejercitó creación, renombrado, recarga, ruta y regreso a Todos los símbolos (12 definiciones) antes del último ajuste de contraer/expandir; el conector Chrome de esta sesión no permitió abrir una página aislada nueva. No se modificó el catálogo maestro ni sus membresías. Aceptación visual manual final pendiente.
 - **Fecha de aceptación:** no aceptada por el usuario.
+
+**Límite de este incremento:** no incluye mover categorías a otro padre, archivar, borrar, reordenar ni editar descripciones. No cambia las membresías ni reclasifica símbolos existentes. El registro JSON conserva `schemaVersion: 1`; no se añadieron campos nuevos a `LibraryCategory`.
 
 ### LIB-07 — Navegar y filtrar por categoría/subcategoría
 
