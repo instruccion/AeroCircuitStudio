@@ -163,6 +163,8 @@ export default function App() {
   const snapRef = useRef(true)
   const translationRef = useRef({ x: 0, y: 0 })
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const librarySearchInputRef = useRef<HTMLInputElement>(null)
+  const focusLibrarySearchAfterOpenRef = useRef(false)
   const clipboardRef = useRef<{ cells: dia.Cell.JSON[]; connections: WireConnection[] } | null>(null)
   const designLockedRef = useRef(false)
   const interactionModeRef = useRef(false)
@@ -186,6 +188,13 @@ export default function App() {
   const [expandedCategoryIds, setExpandedCategoryIds] = useState<Set<string>>(() => new Set())
   const [activeInspectorTab, setActiveInspectorTab] = useState<'Propiedades' | 'Información'>('Propiedades')
   const [bottomDockTab, setBottomDockTab] = useState<'mensajes' | 'validacion' | 'referencias'>('mensajes')
+
+  useEffect(() => {
+    if (leftTab === 'Biblioteca' && focusLibrarySearchAfterOpenRef.current) {
+      focusLibrarySearchAfterOpenRef.current = false
+      librarySearchInputRef.current?.focus()
+    }
+  }, [leftTab])
 
   // Search & Filtering
   const [query, setQuery] = useState('')
@@ -1166,6 +1175,15 @@ export default function App() {
     setZoomValue(value)
   }
 
+  function focusLibrarySearch() {
+    if (leftTab === 'Biblioteca') {
+      librarySearchInputRef.current?.focus()
+      return
+    }
+    focusLibrarySearchAfterOpenRef.current = true
+    setLeftTab('Biblioteca')
+  }
+
   function selectLibraryCategory(category: LibraryCategory) {
     setSelectedLibraryId(category.libraryId)
     setSelectedCategoryId(category.id)
@@ -1284,7 +1302,11 @@ export default function App() {
             <button
               key={tabName}
               className={`ribbon-tab ${activeRibbonTab === tabName ? 'active' : ''}`}
-              onClick={() => setActiveRibbonTab(tabName)}
+              aria-pressed={activeRibbonTab === tabName}
+              onClick={() => {
+                setActiveRibbonTab(tabName)
+                if (tabName === 'Biblioteca') setLeftTab('Biblioteca')
+              }}
             >
               {tabName}
               {tabName === 'Archivo' && <span style={{ fontSize: '9px', marginLeft: '2px' }}>▾</span>}
@@ -1301,10 +1323,10 @@ export default function App() {
         </button>
       </nav>
 
-      {/* 3. RIBBON TOOLBAR & TOOL GROUPS (Visio-Style) */}
-      <section className="ribbon-container" style={{ display: activeRibbonTab === 'Interacción' || activeRibbonTab === 'Simulación' || activeRibbonTab === 'Troubleshooting' ? 'none' : undefined }}>
+      {/* 3. Ribbon contextual: cada pestaña expone únicamente sus grupos. */}
+      {![ 'Interacción', 'Simulación', 'Troubleshooting' ].includes(activeRibbonTab) && <section className="ribbon-container" aria-label={`Cinta ${activeRibbonTab}`}>
         {/* Archivo / Portapapeles */}
-        <div className="ribbon-group">
+        {activeRibbonTab === 'Archivo' && <div className="ribbon-group">
           <div className="ribbon-group-content">
             <button className="ribbon-btn-large" onClick={createNewProject}>
               <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -1339,10 +1361,10 @@ export default function App() {
             <button className="ribbon-btn-large" onClick={exportPdf} title="Imprimir hoja actual o guardar como PDF desde el navegador"><span>PDF</span></button>
           </div>
           <div className="ribbon-group-title">Archivo</div>
-        </div>
+        </div>}
 
         {/* Portapapeles (Cortar, Copiar, Pegar) */}
-        <div className="ribbon-group">
+        {activeRibbonTab === 'Inicio' && <div className="ribbon-group">
           <div className="ribbon-group-content">
             <div className="ribbon-btn-stack">
               <button className="ribbon-btn-small" onClick={() => { copySelected(); removeSelected() }} disabled={!selected.length}>
@@ -1361,10 +1383,10 @@ export default function App() {
             </div>
           </div>
           <div className="ribbon-group-title">Portapapeles</div>
-        </div>
+        </div>}
 
         {/* Herramientas de Puntero / Selección */}
-        <div className="ribbon-group">
+        {activeRibbonTab === 'Inicio' && <div className="ribbon-group">
           <div className="ribbon-group-content">
             <button
               className={`ribbon-btn-large ${activeTool === 'select' ? 'active' : ''}`}
@@ -1383,10 +1405,10 @@ export default function App() {
             </button>
           </div>
           <div className="ribbon-group-title">Herramientas</div>
-        </div>
+        </div>}
 
         {/* Insertar (Símbolo, Conector, Texto, Nota, Referencia) */}
-        <div className="ribbon-group">
+        {activeRibbonTab === 'Insertar' && <div className="ribbon-group">
           <div className="ribbon-group-content">
             <button
               className="ribbon-btn-large"
@@ -1403,7 +1425,7 @@ export default function App() {
               title="Añadir unión o conector explícito"
             >
               <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><line x1="6" y1="9" x2="18" y2="15"/></svg>
-              <span>Conector</span>
+              <span>Unión explícita</span>
             </button>
             <button className="ribbon-btn-large" disabled title="Herramienta de texto aún no implementada">
               <svg viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
@@ -1419,10 +1441,10 @@ export default function App() {
             </button>
           </div>
           <div className="ribbon-group-title">Insertar</div>
-        </div>
+        </div>}
 
         {/* Organizar (Alinear, Distribuir, Orden) */}
-        <div className="ribbon-group">
+        {activeRibbonTab === 'Inicio' && <div className="ribbon-group">
           <div className="ribbon-group-content">
             <button className="ribbon-btn-large" disabled title="Alineación aún no implementada">
               <svg viewBox="0 0 24 24"><line x1="21" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="21" y1="18" x2="3" y2="18"/></svg>
@@ -1438,10 +1460,10 @@ export default function App() {
             </button>
           </div>
           <div className="ribbon-group-title">Organizar</div>
-        </div>
+        </div>}
 
         {/* Transformar (Girar, Reflejar) */}
-        <div className="ribbon-group">
+        {activeRibbonTab === 'Inicio' && <div className="ribbon-group">
           <div className="ribbon-group-content">
             <button className="ribbon-btn-large" onClick={rotateSelected} disabled={!selected.length}>
               <svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
@@ -1453,9 +1475,10 @@ export default function App() {
             </button>
           </div>
           <div className="ribbon-group-title">Transformar</div>
-        </div>
+        </div>}
 
         {/* Opciones de Rejilla y Guías */}
+        {activeRibbonTab === 'Diseño' && <>
         <div className="ribbon-group">
           <div className="ribbon-group-content">
             <div className="ribbon-options-column">
@@ -1483,27 +1506,53 @@ export default function App() {
                 />
                 <span>Guías</span>
               </label>
-              <label className="ribbon-checkbox" title="Indicación visual solamente; no representa magnitudes calculadas">
-                <input type="checkbox" checked={wireAnimationEnabled} onChange={(event) => setWireAnimationEnabled(event.target.checked)} />
-                <span>Animación visual de cables</span>
-              </label>
-              {wireAnimationEnabled && <div className="wire-animation-options" aria-label="Opciones de animación visual">
-                <label>Color <input aria-label="Color de animación" type="color" value={wireAnimationColor} onChange={(event) => setWireAnimationColor(event.target.value)} /></label>
-                <label>Velocidad <input aria-label="Velocidad de animación" type="range" min="0.4" max="3" step="0.1" value={wireAnimationSpeed} onChange={(event) => setWireAnimationSpeed(Number(event.target.value))} /></label>
-                <select aria-label="Estado visual de conexión" value={wireVisualState} onChange={(event) => setWireVisualState(event.target.value as WireVisualState)}>
-                  <option value="active">Activa · visual</option><option value="indeterminate">Indeterminada</option><option value="inactive">Inactiva</option>
-                </select>
-                <select aria-label="Dirección de animación" value={wireAnimationDirection} onChange={(event) => setWireAnimationDirection(event.target.value as 'forward' | 'reverse')}>
-                  <option value="forward">Dirección A</option><option value="reverse">Dirección B</option>
-                </select>
-                <small>Indicación gráfica; no es cálculo de corriente, flujo ni señal.</small>
-              </div>}
             </div>
           </div>
-          <div className="ribbon-group-title">Mostrar</div>
+          <div className="ribbon-group-title">Hoja y cuadrícula</div>
         </div>
+        <div className="ribbon-group">
+          <div className="ribbon-group-content">
+            <button className="ribbon-btn-large" disabled title="La configuración de tamaño de hoja aún no está implementada"><span>Tamaño de hoja<br/>Pendiente</span></button>
+          </div>
+          <div className="ribbon-group-title">Configuración de hoja</div>
+        </div>
+        </>}
 
-        {/* Zoom */}
+        {/* Biblioteca: acceso al árbol compartido de bibliotecas del CAD. */}
+        {activeRibbonTab === 'Biblioteca' && <>
+          <div className="ribbon-group">
+            <div className="ribbon-group-content">
+              <button className="ribbon-btn-large" onClick={() => setLeftTab('Biblioteca')}><span>Abrir panel<br/>Biblioteca</span></button>
+              <button className="ribbon-btn-large" onClick={focusLibrarySearch}><span>Buscar<br/>símbolos</span></button>
+              <button className="ribbon-btn-large" onClick={() => { setLeftTab('Biblioteca'); setSelectedLibraryId('all'); setSelectedCategoryId(null) }}><span>Todos los<br/>símbolos</span></button>
+              <button className="ribbon-btn-large" onClick={() => setScreen('components')} disabled={isDesignLocked} title={isDesignLocked ? 'Cambie a Diseño para administrar bibliotecas' : 'Abrir el Estudio de Componentes'}><span>Administrar<br/>bibliotecas</span></button>
+            </div>
+            <div className="ribbon-group-title">Bibliotecas</div>
+          </div>
+          <div className="ribbon-group ribbon-info-group" role="note">
+            <div className="ribbon-group-content"><span>La búsqueda y las categorías se encuentran en el panel Biblioteca. Las asociaciones organizan el catálogo; no restringen el esquema.</span></div>
+            <div className="ribbon-group-title">Uso del catálogo</div>
+          </div>
+        </>}
+
+        {/* Herramientas disponibles y herramientas futuras claramente separadas. */}
+        {activeRibbonTab === 'Herramientas' && <>
+          <div className="ribbon-group ribbon-info-group" role="note">
+            <div className="ribbon-group-content"><span>Disponibles: seleccionar y mover símbolos en el lienzo; insertar uniones explícitas desde Insertar.</span></div>
+            <div className="ribbon-group-title">Herramientas actuales</div>
+          </div>
+          <div className="ribbon-group">
+            <div className="ribbon-group-content">
+              <button className="ribbon-btn-large" disabled title="La especificación de conexiones está pendiente de aprobación; consulte ADR-009"><span>Conductores<br/>Pendiente</span></button>
+              <button className="ribbon-btn-large" disabled title="La especificación de conexiones está pendiente de aprobación; consulte ADR-009"><span>Tuberías y ductos<br/>Pendiente</span></button>
+              <button className="ribbon-btn-large" disabled title="Las derivaciones especializadas no están implementadas"><span>Derivaciones<br/>Pendiente</span></button>
+            </div>
+            <div className="ribbon-group-title">Conexiones futuras</div>
+          </div>
+        </>}
+
+        {/* Zoom y paneles visibles. */}
+        {activeRibbonTab === 'Ver' && <>
         <div className="ribbon-group">
           <div className="ribbon-group-content">
             <div className="ribbon-zoom-box">
@@ -1536,7 +1585,34 @@ export default function App() {
           </div>
           <div className="ribbon-group-title">Zoom</div>
         </div>
-      </section>
+        <div className="ribbon-group">
+          <div className="ribbon-group-content">
+            <div className="ribbon-btn-stack">
+              <button className="ribbon-btn-small" onClick={() => setLeftTab('Biblioteca')}>Biblioteca</button>
+              <button className="ribbon-btn-small" onClick={() => setLeftTab('Navegador')}>Navegador</button>
+              <button className="ribbon-btn-small" onClick={() => setLeftTab('Proyecto')}>Proyecto</button>
+            </div>
+            <div className="ribbon-btn-stack">
+              <button className="ribbon-btn-small" onClick={() => setActiveInspectorTab('Propiedades')}>Propiedades</button>
+              <button className="ribbon-btn-small" onClick={() => setActiveInspectorTab('Información')}>Información</button>
+            </div>
+          </div>
+          <div className="ribbon-group-title">Paneles</div>
+        </div>
+        <div className="ribbon-group">
+          <div className="ribbon-group-content ribbon-options-column">
+            <label className="ribbon-checkbox" title="Efecto de presentación; no representa un cálculo físico"><input type="checkbox" checked={wireAnimationEnabled} onChange={(event) => setWireAnimationEnabled(event.target.checked)} /><span>Animación visual de conexiones</span></label>
+            {wireAnimationEnabled && <div className="wire-animation-options" aria-label="Opciones de animación visual"><label>Color <input aria-label="Color de animación" type="color" value={wireAnimationColor} onChange={(event) => setWireAnimationColor(event.target.value)} /></label><label>Velocidad <input aria-label="Velocidad de animación" type="range" min="0.4" max="3" step="0.1" value={wireAnimationSpeed} onChange={(event) => setWireAnimationSpeed(Number(event.target.value))} /></label><select aria-label="Estado visual de conexión" value={wireVisualState} onChange={(event) => setWireVisualState(event.target.value as WireVisualState)}><option value="active">Activa · visual</option><option value="indeterminate">Indeterminada</option><option value="inactive">Inactiva</option></select><select aria-label="Dirección de animación" value={wireAnimationDirection} onChange={(event) => setWireAnimationDirection(event.target.value as 'forward' | 'reverse')}><option value="forward">Dirección A</option><option value="reverse">Dirección B</option></select><small>Solo visual; no calcula corriente, caudal ni señales.</small></div>}
+          </div>
+          <div className="ribbon-group-title">Vista superpuesta</div>
+        </div>
+        </>}
+
+        {activeRibbonTab === 'Ayuda' && <>
+          <div className="ribbon-group ribbon-info-group" role="note"><div className="ribbon-group-content"><strong>Documentación del proyecto</strong><span>docs/ARQUITECTURA.md · docs/PLAN_INCREMENTAL.md · docs/REGISTRO_ACEPTACION_FUNCIONAL.md</span></div><div className="ribbon-group-title">Guías</div></div>
+          <div className="ribbon-group ribbon-info-group" role="note"><div className="ribbon-group-content"><strong>Limitaciones</strong><span>Simulación física, diagnóstico automático y herramientas especializadas de conductores/tuberías no están implementados.</span></div><div className="ribbon-group-title">Información técnica</div></div>
+        </>}
+      </section>}
 
       {activeRibbonTab === 'Interacción' && <InteractionRibbon state={selectedRuntimeState} events={interactionEvents} onAction={dispatchInteraction} onReset={resetInteraction} />}
       {(activeRibbonTab === 'Simulación' || activeRibbonTab === 'Troubleshooting') && <section className="ribbon-container interaction-ribbon" role="status"><div className="interaction-safety-note">{activeRibbonTab.toUpperCase()} · Pendiente de una fase posterior. No se ejecuta simulación física ni diagnóstico de fallas.</div></section>}
@@ -1584,6 +1660,7 @@ export default function App() {
                   <line x1="21" y1="21" x2="16.65" y2="16.65" strokeWidth="2" />
                 </svg>
                 <input
+                  ref={librarySearchInputRef}
                   placeholder="Buscar símbolos..."
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}

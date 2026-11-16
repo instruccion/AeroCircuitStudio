@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { CATALOG_STORAGE_KEY, DEFAULT_CATALOG, localComponentRepository } from './component-catalog/catalog'
 import { createLibraryCategory, DEFAULT_LIBRARY_REGISTRY, localLibraryRepository } from './component-catalog/libraries'
@@ -21,26 +21,114 @@ describe('AeroCircuit Studio — Interfaz Profesional Visio-Style', () => {
     expect(screen.getByText('Ayuda')).toBeTruthy()
   })
 
-  it('muestra la cinta de herramientas agrupada con estados y controles Visio', () => {
-    render(<App />)
+  it('muestra cintas distintas para Inicio, Insertar, Diseño y Herramientas', () => {
+    const { container } = render(<App />)
     expect(screen.getByText('Portapapeles')).toBeTruthy()
     expect(screen.getByText('Organizar')).toBeTruthy()
     expect(screen.getByText('Transformar')).toBeTruthy()
-    expect(screen.getByText('Mostrar')).toBeTruthy()
-    expect(screen.getByText('Cuadrícula')).toBeTruthy()
-    expect(screen.getByText('Ajustar a cuadrícula')).toBeTruthy()
+    expect(screen.queryByRole('checkbox', { name: 'Cuadrícula' })).toBeNull()
+
+    fireEvent.click(container.querySelector<HTMLButtonElement>('.ribbon-tab[aria-pressed="false"]')!)
+    expect(screen.getByText('Nuevo')).toBeTruthy()
+    expect(screen.getByText('SVG')).toBeTruthy()
+    expect(screen.queryByText('Portapapeles')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Insertar' }))
+    expect(screen.getByText('Símbolo')).toBeTruthy()
+    expect(screen.getByText('Unión explícita')).toBeTruthy()
+    expect(container.querySelector('.ribbon-container')?.textContent).not.toContain('Guardar')
+    fireEvent.click(screen.getByRole('button', { name: 'Diseño' }))
+    expect(screen.getByRole('checkbox', { name: 'Cuadrícula' })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: 'Ajustar a cuadrícula' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Tamaño de hoja/ }).hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByText('Símbolo')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Herramientas' }))
+    expect(screen.getByText(/seleccionar y mover símbolos/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Conductores.*Pendiente/ }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: /Tuberías y ductos.*Pendiente/ }).hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByText('Portapapeles')).toBeNull()
+  })
+
+  it('Biblioteca abre el árbol administrable y Ver ofrece zoom y paneles', () => {
+    const { container } = render(<App />)
+    fireEvent.click(container.querySelector<HTMLButtonElement>('.panel-tab-btn:nth-child(3)')!)
+    fireEvent.click(container.querySelectorAll<HTMLButtonElement>('.ribbon-tab')[3]!)
+    expect([...container.querySelectorAll<HTMLButtonElement>('.ribbon-btn-large')].some((button) => button.textContent?.includes('Todos los'))).toBe(true)
+    expect(screen.getByRole('button', { name: /Administrar/ })).toBeTruthy()
+    expect(container.querySelector('.cad-library-tree')).toBeTruthy()
+    expect(container.querySelector('.ribbon-tab[aria-pressed="true"]')?.textContent).toContain('Biblioteca')
+    fireEvent.click([...container.querySelectorAll<HTMLButtonElement>('.ribbon-btn-large')].find((button) => button.textContent?.includes('Buscar'))!)
+    expect(document.activeElement).toBe(screen.getByPlaceholderText('Buscar símbolos...'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ver' }))
+    const zoom = container.querySelector<HTMLSelectElement>('.ribbon-zoom-box select')!
+    fireEvent.change(zoom, { target: { value: '75%' } })
+    expect(zoom.value).toBe('75%')
+    fireEvent.click([...container.querySelectorAll<HTMLButtonElement>('.ribbon-btn-small')].find((button) => button.textContent?.trim() === 'Proyecto')!)
+    expect(screen.getByText('Estructura del Proyecto')).toBeTruthy()
+    expect(screen.queryByRole('checkbox', { name: 'Cuadrícula' })).toBeNull()
+  })
+
+  it('Ayuda documenta fuentes y límites sin ofrecer comandos ficticios', () => {
+    const { container } = render(<App />)
+    fireEvent.click([...container.querySelectorAll<HTMLButtonElement>('.ribbon-tab')].find((button) => button.textContent?.trim() === 'Ayuda')!)
+    expect(screen.getByText('Documentación del proyecto')).toBeTruthy()
+    expect(screen.getByText(/docs\/ARQUITECTURA\.md/)).toBeTruthy()
+    expect(screen.getByText(/Simulación física, diagnóstico automático/)).toBeTruthy()
+    expect(container.querySelector('.ribbon-container')?.querySelectorAll('button:not(:disabled)')).toHaveLength(0)
   })
 
   it('expone configuración visual de conexiones sin escribir en el catálogo maestro', () => {
     const catalogBefore = localStorage.getItem(CATALOG_STORAGE_KEY)
     render(<App />)
-    fireEvent.click(screen.getByRole('checkbox', { name: /Animación visual de cables/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ver' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Animación visual de conexiones/ }))
     fireEvent.change(screen.getByLabelText('Color de animación'), { target: { value: '#ff0000' } })
     fireEvent.change(screen.getByRole('slider', { name: 'Velocidad de animación' }), { target: { value: '2.2' } })
     fireEvent.change(screen.getByRole('combobox', { name: 'Estado visual de conexión' }), { target: { value: 'indeterminate' } })
     fireEvent.change(screen.getByRole('combobox', { name: 'Dirección de animación' }), { target: { value: 'reverse' } })
     expect(localStorage.getItem(CATALOG_STORAGE_KEY)).toBe(catalogBefore)
-    expect((screen.getByRole('checkbox', { name: /Animación visual de cables/ }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: /Animación visual de conexiones/ }) as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('mantiene selección y elementos al visitar pestañas y cambiar cuadrícula', () => {
+    const { container } = render(<App />)
+    fireEvent.click(screen.getByText('Resistencia genérica'))
+    expect(screen.getByRole('textbox', { name: 'Etiqueta de instancia' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Diseño' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Cuadrícula' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ver' }))
+    fireEvent.click([...container.querySelectorAll<HTMLButtonElement>('.ribbon-btn-small')].find((button) => button.textContent?.trim() === 'Navegador')!)
+    expect(screen.getByText('1 elementos en la hoja activa.')).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: 'Etiqueta de instancia' })).toBeTruthy()
+    expect(container.querySelector('.ribbon-tab[aria-pressed="true"]')?.textContent).toBe('Ver')
+  })
+
+  it('conserva el guardado y la apertura JSON desde Archivo', async () => {
+    const { container } = render(<App />)
+    fireEvent.click(screen.getByText('Resistencia genérica'))
+    const createDescriptor = Object.getOwnPropertyDescriptor(URL, 'createObjectURL')
+    const revokeDescriptor = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL')
+    const blobs: Blob[] = []
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn((blob: Blob) => { blobs.push(blob); return 'blob:aerocircuit-test' }) })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    try {
+      fireEvent.click([...container.querySelectorAll<HTMLButtonElement>('.ribbon-tab')].find((button) => button.textContent?.trim().startsWith('Archivo'))!)
+      fireEvent.click([...container.querySelectorAll<HTMLButtonElement>('.ribbon-btn-large')].find((button) => button.textContent?.trim() === 'Guardar')!)
+      expect(anchorClick).toHaveBeenCalled()
+      expect(blobs).toHaveLength(1)
+      const savedProject = await blobs[0]!.text()
+      const file = new File([savedProject], 'roundtrip.aerocircuit.json', { type: 'application/json' })
+      const input = container.querySelector<HTMLInputElement>('input[type="file"][accept="application/json,.json"]')!
+      fireEvent.change(input, { target: { files: [file] } })
+      expect(await screen.findByText('Proyecto abierto desde JSON')).toBeTruthy()
+      fireEvent.click([...container.querySelectorAll<HTMLButtonElement>('.panel-tab-btn')].find((button) => button.textContent?.trim() === 'Navegador')!)
+      expect(screen.getByText('1 elementos en la hoja activa.')).toBeTruthy()
+    } finally {
+      anchorClick.mockRestore()
+      if (createDescriptor) Object.defineProperty(URL, 'createObjectURL', createDescriptor); else Reflect.deleteProperty(URL, 'createObjectURL')
+      if (revokeDescriptor) Object.defineProperty(URL, 'revokeObjectURL', revokeDescriptor); else Reflect.deleteProperty(URL, 'revokeObjectURL')
+    }
   })
 
   it('dispone del panel izquierdo con pestañas Biblioteca, Navegador y Proyecto', () => {
@@ -124,6 +212,7 @@ describe('AeroCircuit Studio — Interfaz Profesional Visio-Style', () => {
 
   it('crea un proyecto vacío e inserta un símbolo desde la biblioteca maestra', () => {
     render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: /^Archivo/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Nuevo' }))
     expect(screen.getAllByText('Proyecto nuevo vacío creado').length).toBeGreaterThan(0)
     fireEvent.click(screen.getByText('Resistencia genérica'))
@@ -135,6 +224,7 @@ describe('AeroCircuit Studio — Interfaz Profesional Visio-Style', () => {
 
   it('cambia de hoja sin perder los elementos de la hoja anterior', () => {
     render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: /^Archivo/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Nuevo' }))
     fireEvent.click(screen.getByText('Resistencia genérica'))
     fireEvent.click(screen.getByTitle('Nueva Hoja Técnica'))

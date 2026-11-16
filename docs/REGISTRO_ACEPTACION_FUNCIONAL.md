@@ -215,6 +215,19 @@ Este registro separa estado de implementación, prueba automatizada y aceptació
 - **Límite:** no se modificó la geometría maestra de Fuente DC. El defecto de diseño que el usuario reporta en esa geometría sigue pendiente de inspección. La prueba CDP automatiza la interacción en Chrome y no equivale a la aceptación manual solicitada.
 - **Fecha de aceptación:** pendiente.
 
+## UI-RIBBON-01 — Cintas superiores específicas por pestaña
+
+- **Descripción:** cada pestaña estándar de la cinta superior muestra únicamente sus grupos pertinentes; las pestañas especiales conservan sus paneles propios y Simulación/Troubleshooting no aparentan ejecutar funciones inexistentes.
+- **Estado:** implementado; probado automáticamente; validación visual/manual del usuario pendiente.
+- **Archivos afectados:** `app/src/App.tsx`, `app/src/App.css`, `app/src/interface.test.tsx`, `docs/REGISTRO_ACEPTACION_FUNCIONAL.md`.
+- **Commit relacionado:** commit UI-RIBBON-01; SHA se comunica en la entrega.
+- **Causa raíz:** `activeRibbonTab` cambiaba la selección visual, pero la cinta común renderizaba en conjunto los mismos grupos para todas las pestañas estándar.
+- **Corrección:** los grupos Archivo, Inicio, Insertar, Biblioteca, Diseño, Herramientas, Ver y Ayuda se renderizan de forma condicional y diferenciada. Biblioteca abre/enfoca el panel y su búsqueda; Diseño controla cuadrícula, ajuste y guías; Ver contiene zoom y paneles; los comandos no implementados permanecen deshabilitados o informativos. Interacción conserva su cinta. Simulación y Troubleshooting conservan el aviso de función pendiente. Cambiar de pestaña no altera deliberadamente el grafo ni su selección.
+- **Reproducción:** abrir el CAD y cambiar entre Inicio, Insertar, Biblioteca, Diseño, Herramientas, Ver y Ayuda; comprobar que cada cinta difiere. Confirmar que Biblioteca muestra el árbol, Diseño cambia la cuadrícula, Ver cambia zoom/paneles, y que Interacción conserva sus controles mientras Simulación/Troubleshooting siguen indicando sus límites.
+- **Resultado automatizado:** `npm test -- --run` — 143 pruebas en 21 archivos pasan; `npm run build` — TypeScript/Vite pasan; `npm run lint` pasa; `git diff --check` se registra para el commit. Build advierte que el bundle principal supera 500 kB minificado.
+- **Validación Chrome:** pendiente. El servidor local identificado sirve el código actualizado en `127.0.0.1:5173`, pero las herramientas no pudieron tomar control de la ventana Chrome existente para inspección visual. El snapshot disponible correspondía a una página con bundle anterior. El usuario deberá recargar la página y realizar la prueba manual; no se marca aceptada.
+- **Fecha de aceptación:** pendiente de confirmación expresa del usuario.
+
 ## CAD-02 — Espacio ajustable y desplazamiento de la galería de símbolos
 
 - **Descripción:** permitir ajustar el espacio vertical asignado a la galería inferior de símbolos y navegar su contenido con scroll interno cuando hay muchos resultados.

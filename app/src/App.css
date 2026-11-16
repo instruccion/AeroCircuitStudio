@@ -261,6 +261,22 @@ button, input, select {
   flex: 1;
 }
 
+.ribbon-info-group .ribbon-group-content {
+  max-width: 310px;
+  padding: 5px 10px;
+  color: #475569;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.ribbon-info-group .ribbon-group-content span {
+  max-width: 290px;
+}
+
+.ribbon-info-group .ribbon-group-content strong {
+  color: #173b48;
+}
+
 .ribbon-group-title {
   text-align: center;
   font-size: 10px;
