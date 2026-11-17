@@ -63,6 +63,9 @@ suite('MariaDB 11.4.9 integration DB-02 (synthetic records only)',()=>{
     expect(append.json().rowVersion).toBe(3)
     const stillFirst=await app.inject({method:'GET',url:`/api/v1/components/${componentId}/revisions/${revision1}`})
     expect(stillFirst.json().representations[0].geometry).toEqual(first.representations[0].geometry)
+    const listed=await app.inject({method:'GET',url:'/api/v1/components'})
+    expect(listed.statusCode).toBe(200)
+    expect(listed.json().components).toContainEqual({componentId,code:`DB02TEST-${suffix}`,currentRevisionId:revision2,rowVersion:3})
     const current=await app.inject({method:'POST',url:`/api/v1/components/${componentId}/revisions`,payload:{componentId,code:`DB02TEST-${suffix}`,expectedRowVersion:2,revision:revision(`${componentId}-r3`,3,`${componentId}-L3-r3`,{path:'M 0 0'} )}})
     expect(current.statusCode).toBe(409)
     const [countRows]=await pool.execute<any[]>('SELECT COUNT(*) AS count FROM component_revisions WHERE component_id=?',[componentId])
@@ -109,6 +112,9 @@ suite('MariaDB 11.4.9 integration DB-02 (synthetic records only)',()=>{
     expect(Number(rows[0].memberships)).toBe(2)
     const [definition]=await pool.execute<any[]>('SELECT current_revision_id,row_version FROM component_definitions WHERE component_id=?',[componentId])
     expect(definition[0].current_revision_id).toBe(revision2)
+    const registry=await app.inject({method:'GET',url:'/api/v1/libraries'})
+    expect(registry.statusCode).toBe(200)
+    expect(registry.json()).toMatchObject({schemaVersion:1,libraries:expect.arrayContaining([expect.objectContaining({id:libraryId})]),categories:expect.arrayContaining([expect.objectContaining({id:categoryA,parentId:null}),expect.objectContaining({id:categoryB,parentId:null})]),memberships:expect.arrayContaining([expect.objectContaining({symbolDefinitionId:componentId,libraryId,categoryId:categoryA}),expect.objectContaining({symbolDefinitionId:componentId,libraryId,categoryId:categoryB})])})
   })
 
   it('guarda el documento JSON v1 con referencias, instancias y terminales; un endpoint inválido revierte todo',async()=>{

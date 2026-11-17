@@ -5,6 +5,19 @@ import { inTransaction } from '../services/transaction.js'
 const id={type:'string',minLength:1,maxLength:191} as const
 const name={type:'string',minLength:1,maxLength:191} as const
 export function registerLibraryRoutes(app:FastifyInstance,pool:Pool):void {
+  app.get('/api/v1/libraries', async () => {
+    const [libraries] = await pool.execute<RowDataPacket[]>('SELECT library_id,name,description,status FROM libraries ORDER BY library_id')
+    const [categories] = await pool.execute<RowDataPacket[]>('SELECT category_id,library_id,parent_id,name,sort_order FROM library_categories ORDER BY library_id,sort_order,category_id')
+    const [memberships] = await pool.execute<RowDataPacket[]>('SELECT component_id,library_id,category_id FROM library_memberships ORDER BY component_id,library_id,category_id')
+    return {
+      schemaVersion: 1,
+      // El esquema vigente no almacena orden explícito de bibliotecas; el índice estable por ID es solo orden de presentación.
+      libraries: libraries.map((row, order) => ({ id: row.library_id, name: row.name, description: row.description, status: row.status, order })),
+      categories: categories.map((row) => ({ id: row.category_id, libraryId: row.library_id, parentId: row.parent_id, name: row.name, order: Number(row.sort_order) })),
+      memberships: memberships.map((row) => ({ symbolDefinitionId: row.component_id, libraryId: row.library_id, categoryId: row.category_id })),
+    }
+  })
+
   app.post<{Body:{libraryId:string;name:string;description?:string|null}}>('/api/v1/libraries',{schema:{body:{type:'object',additionalProperties:false,required:['libraryId','name'],properties:{libraryId:id,name,description:{type:['string','null'],maxLength:4000}}}}},async(request,reply)=>{
     await inTransaction(pool,async(connection)=>{
       await connection.execute('INSERT INTO libraries(library_id,name,description,status,row_version) VALUES(?,?,?,\'active\',1)',[request.body.libraryId,request.body.name.trim(),request.body.description??null])

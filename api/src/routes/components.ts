@@ -41,6 +41,21 @@ async function insertRevision(connection: PoolConnection, componentId: string, r
 }
 
 export function registerComponentRoutes(app: FastifyInstance, pool: Pool): void {
+  // Consulta explícita de identidades; no aporta valores predeterminados si el almacén está vacío.
+  app.get('/api/v1/components', async () => {
+    const [rows] = await pool.execute<RowDataPacket[]>(
+      'SELECT component_id,code,current_revision_id,row_version FROM component_definitions ORDER BY component_id',
+    )
+    return { components: rows.map((row) => ({ componentId: row.component_id, code: row.code, currentRevisionId: row.current_revision_id, rowVersion: Number(row.row_version) })) }
+  })
+
+  app.get<{ Params: { componentId: string } }>('/api/v1/components/:componentId', { schema: { params: { type: 'object', required: ['componentId'], properties: { componentId: id } } } }, async (request, reply) => {
+    const [rows] = await pool.execute<RowDataPacket[]>('SELECT component_id,code,current_revision_id,row_version FROM component_definitions WHERE component_id=?', [request.params.componentId])
+    if (!rows.length) return reply.code(404).send({ error: 'NOT_FOUND', message: 'No existe esa definición.' })
+    const row = rows[0]!
+    return { componentId: row.component_id, code: row.code, currentRevisionId: row.current_revision_id, rowVersion: Number(row.row_version) }
+  })
+
   app.post<{ Body: ComponentInput }>('/api/v1/components', { schema: { body: bodySchema } }, async (request, reply) => {
     if (request.body.expectedRowVersion !== undefined) return reply.code(400).send({ error:'INVALID_REQUEST', message:'No se acepta versión esperada al crear identidad.' })
     const { componentId, code, revision } = request.body
