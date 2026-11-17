@@ -40,7 +40,7 @@ export async function buildServer(options: { env?: NodeJS.ProcessEnv; pool?: Poo
   registerComponentRoutes(app,pool)
   registerLibraryRoutes(app,pool)
   registerDocumentRoutes(app,pool)
-  registerPrivateFileRoutes(app, { dataRoot: config.dataRoot, backupRoot: config.backupRoot, databaseName: config.dbName, databasePort: config.dbPort })
+  registerPrivateFileRoutes(app, { dataRoot: config.dataRoot, backupRoot: config.backupRoot, databaseName: config.dbName, databasePort: config.dbPort }, config.privateFilesToken)
   app.get('/health/live', async () => ({ status: 'live' }))
   app.get('/health/ready', async (_request, reply) => {
     try {

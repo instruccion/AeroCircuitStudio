@@ -50,7 +50,11 @@ $artifacts = [System.Collections.Generic.List[object]]::new()
 $result = 'failed'
 try {
   $dumpFile = Join-Path $runDirectory 'aerocircuit_studio_test.sql'
-  $dumpArguments = @("--defaults-extra-file=`"$optionPath`"", '--protocol=tcp', '--host=127.0.0.1', "--port=$port", "--user=$DatabaseUser", '--single-transaction', '--routines', '--triggers', '--events', '--hex-blob', $database)
+  # The client defaults --add-drop-table to on. Keep the dump portable into an
+  # empty, separately provisioned restore schema and explicitly suppress DROP.
+  # Pass the schema as a positional database (never --databases/-B), which
+  # avoids CREATE DATABASE/USE directives in the output.
+  $dumpArguments = @("--defaults-extra-file=`"$optionPath`"", '--protocol=tcp', '--host=127.0.0.1', "--port=$port", "--user=$DatabaseUser", '--single-transaction', '--routines', '--triggers', '--events', '--hex-blob', '--skip-add-drop-database', '--skip-add-drop-table', '--skip-add-drop-trigger', $database)
   $dumpProcess = Start-Process -FilePath $dump -ArgumentList $dumpArguments -RedirectStandardOutput $dumpFile -NoNewWindow -Wait -PassThru
   if ($dumpProcess.ExitCode -ne 0) { throw 'mariadb-dump terminó con error; el manifiesto registrará el resultado fallido.' }
   $hash = Get-FileHash -LiteralPath $dumpFile -Algorithm SHA256
@@ -72,6 +76,7 @@ try {
     createdAtUtc = $createdAt.ToString('o')
     result = $result
     origin = [ordered]@{ application = 'AeroCircuit Studio'; database = $database; engine = $identityParts[0]; versionComment = $identityParts[1]; host = '127.0.0.1'; port = $port }
+    dumpMode = 'single-database-positional-no-drop'
     artifacts = @($artifacts)
   }
   $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $runDirectory 'manifest.json') -Encoding utf8

@@ -29,4 +29,9 @@ describe('parseConfig', () => {
     expect(config.dataRoot).toContain('AeroCircuitStudio')
     expect(config.backupRoot).toContain('backups')
   })
+  it('solo acepta una credencial privada local de alta entropía y no habilita una débil', () => {
+    expect(parseConfig(valid).privateFilesToken).toBeNull()
+    expect(() => parseConfig({ ...valid, AEROCIRCUIT_PRIVATE_FILES_TOKEN: 'too-short' })).toThrow(/32 y 512/)
+    expect(parseConfig({ ...valid, AEROCIRCUIT_PRIVATE_FILES_TOKEN: 'synthetic-test-token-with-32-chars-minimum' }).privateFilesToken).toBe('synthetic-test-token-with-32-chars-minimum')
+  })
 })

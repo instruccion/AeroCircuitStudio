@@ -17,6 +17,7 @@ export interface ApiConfig {
   databaseRequired: boolean
   dataRoot: string | null
   backupRoot: string | null
+  privateFilesToken: string | null
 }
 
 function portValue(value: string | undefined, fallback: number, name: string): number {
@@ -51,6 +52,8 @@ export function parseConfig(env: NodeJS.ProcessEnv): ApiConfig {
   if (!/^[A-Za-z0-9.-]{1,128}$/.test(requiredMariaDbHostname)) throw new Error('DATABASE_REQUIRED_HOSTNAME debe identificar la instancia WampServer verificada.')
   const dataRoot = env.AEROCIRCUIT_DATA_ROOT?.trim() || null
   const backupRoot = env.AEROCIRCUIT_BACKUP_ROOT?.trim() || null
+  const privateFilesToken = env.AEROCIRCUIT_PRIVATE_FILES_TOKEN?.trim() || null
+  if (privateFilesToken && (privateFilesToken.length < 32 || privateFilesToken.length > 512)) throw new Error('AEROCIRCUIT_PRIVATE_FILES_TOKEN debe tener entre 32 y 512 caracteres aleatorios.')
   for (const [name, value] of [['AEROCIRCUIT_DATA_ROOT', dataRoot], ['AEROCIRCUIT_BACKUP_ROOT', backupRoot]] as const) {
     if (value && !isAbsolute(value)) throw new Error(`${name} debe ser una ruta absoluta fuera del proyecto.`)
   }
@@ -76,6 +79,7 @@ export function parseConfig(env: NodeJS.ProcessEnv): ApiConfig {
     databaseRequired: env.DATABASE_REQUIRED === 'true',
     dataRoot: dataRoot ? resolve(dataRoot) : null,
     backupRoot: backupRoot ? resolve(backupRoot) : null,
+    privateFilesToken,
   }
 }
 

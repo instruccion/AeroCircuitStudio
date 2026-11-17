@@ -29,7 +29,15 @@ describe('API health and failure boundary', () => {
     const { app } = await buildServer({ env, pool: pool as unknown as Pool, strictDatabase: false })
     const response = await app.inject({ method: 'POST', url: '/api/v1/private-files', payload: { kind: 'component-export', sourceId: 'db03-ui-synthetic-test', fileName: 'sample.json', mediaType: 'application/json', contentBase64: Buffer.from('{"synthetic":true}').toString('base64') } })
     expect(response.statusCode).toBe(503)
-    expect(response.json().error).toBe('PRIVATE_STORAGE_UNCONFIGURED')
+    expect(response.json().error).toBe('PRIVATE_FILES_DISABLED')
+    await app.close()
+  })
+  it('blocks private file reads and writes without configured authorization even with CORS loopback', async () => {
+    const pool = { query: vi.fn(async () => { throw new Error('connection refused') }), end: vi.fn() }
+    const { app } = await buildServer({ env, pool: pool as unknown as Pool, strictDatabase: false })
+    const response = await app.inject({ method: 'POST', url: '/api/v1/private-files', headers: { origin: 'http://127.0.0.1:5174' }, payload: { kind: 'component-export', sourceId: 'db03-ui-synthetic-test', fileName: 'sample.json', mediaType: 'application/json', contentBase64: Buffer.from('{"synthetic":true}').toString('base64') } })
+    expect(response.statusCode).toBe(503)
+    expect(response.json().error).toBe('PRIVATE_FILES_DISABLED')
     await app.close()
   })
 })

@@ -5,7 +5,7 @@ import type { ComponentIdentity, PersistenceStatus, SyntheticComponentDraft } fr
 import { fromSyntheticPersistence, toSyntheticPersistence } from './mariadb-component-mapper'
 import type { PersistedRevision } from './mariadb-component-mapper'
 import { makeDb03SyntheticDraft } from './synthetic-fixture'
-import { clearPendingSyntheticDraftIfMatches, hasUnrecognizedPendingSyntheticDraft, readPendingSyntheticDraft, storePendingSyntheticDraft } from './synthetic-pending-recovery'
+import { clearPendingSyntheticDraftIfMatches, comparePendingWithServer, hasUnrecognizedPendingSyntheticDraft, readPendingSyntheticDraft, storePendingSyntheticDraft } from './synthetic-pending-recovery'
 import type { PendingSyntheticDraft } from './synthetic-pending-recovery'
 import './SyntheticMariaDbWorkbench.css'
 
@@ -154,13 +154,8 @@ export default function SyntheticMariaDbWorkbench({ onBack }: { onBack: () => vo
       const localHash = await componentDraftSha256(pending.componentId, pending.draft.revision)
       const remoteDraft = toSyntheticPersistence(remoteRecord, remoteRevision, pending.expectedRowVersion)
       const remoteHash = await componentDraftSha256(pending.componentId, remoteDraft.revision)
-      const matchesPending = identity.rowVersion === pending.expectedRowVersion + 1
-        && identity.currentRevisionId === pending.sourceRevisionId
-        && remoteLifecycle === 'draft'
-        && remoteHash === localHash
-      const canRetry = identity.rowVersion === pending.expectedRowVersion
-        && identity.currentRevisionId === pending.sourceRevisionId
-        && remoteLifecycle === 'draft'
+      const result = comparePendingWithServer(pending, { rowVersion: identity.rowVersion, currentRevisionId: identity.currentRevisionId, lifecycle: remoteLifecycle, contentSha256: remoteHash }, localHash)
+      const { matchesPending, canRetry } = result
       const remoteRepresentations = Array.isArray(remote.representations) ? remote.representations as Array<Record<string, unknown>> : []
       const geometry = remoteRepresentations[0]?.geometry && typeof remoteRepresentations[0].geometry === 'object' ? remoteRepresentations[0].geometry as Record<string, unknown> : {}
       setComparison({

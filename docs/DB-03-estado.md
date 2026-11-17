@@ -2,6 +2,10 @@
 
 Fecha: 2026-11-16 America/Caracas
 
+## Revisión DB-03.6
+
+Ver [revisión de seguridad, restauración y cierre técnico](DB-03.6-revision-seguridad-restauracion.md). Los archivos privados quedan desactivados sin token y el proceso de restauración aislada está preparado, pero ningún dump/restauración real fue ejecutado. El banco DB-03 es un editor de campos simplificado, no el editor gráfico CAD. No se activa catálogo real ni se declara el cierre integral de DB-03.
+
 ## Límite de seguridad
 
 La integración descrita aquí no está conectada al catálogo activo del Estudio de Componentes. Los repositorios `localComponentRepository` y `localLibraryRepository` siguen siendo la fuente actual del frontend. No se importan, combinan ni sobrescriben datos de navegador. No se ejecutaron migraciones.

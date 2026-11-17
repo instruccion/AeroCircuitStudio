@@ -13,6 +13,20 @@ export interface PendingSyntheticDraft {
   draft: SyntheticComponentDraft
 }
 
+export interface PendingServerState { rowVersion: number; currentRevisionId: string; lifecycle: string; contentSha256: string }
+export interface PendingComparisonResult { matchesPending: boolean; canRetry: boolean; conflict: boolean }
+
+/** Reconciles a possibly committed request without authorizing an overwrite. */
+export function comparePendingWithServer(pending: PendingSyntheticDraft, server: PendingServerState, localSha256: string): PendingComparisonResult {
+  const sameRevision = server.currentRevisionId === pending.sourceRevisionId
+  const matchesPending = sameRevision && server.lifecycle === 'draft'
+    && server.rowVersion === pending.expectedRowVersion + 1
+    && server.contentSha256 === localSha256
+  const canRetry = sameRevision && server.lifecycle === 'draft'
+    && server.rowVersion === pending.expectedRowVersion
+  return { matchesPending, canRetry, conflict: !matchesPending && !canRetry }
+}
+
 function isPending(value: unknown): value is PendingSyntheticDraft {
   if (!value || typeof value !== 'object') return false
   const item = value as Partial<PendingSyntheticDraft>

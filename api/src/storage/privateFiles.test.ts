@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -40,5 +40,28 @@ describe('PrivateFileStore', () => {
   it('fails closed when a private root has not been configured', async () => {
     const store = new PrivateFileStore({ dataRoot: null, backupRoot: null, databaseName: 'aerocircuit_studio_test', databasePort: 3307 })
     await expect(store.put({ kind: 'reference-document', sourceId: 'REF-1', fileName: 'manual.pdf', mediaType: 'application/pdf', contentBase64: Buffer.from('synthetic').toString('base64') })).rejects.toMatchObject({ code: 'PRIVATE_STORAGE_UNCONFIGURED' })
+  })
+
+  it('rejects path traversal storage identifiers before touching a private root', async () => {
+    const store = new PrivateFileStore({ dataRoot: null, backupRoot: null, databaseName: 'aerocircuit_studio_test', databasePort: 3307 })
+    await expect(store.get('component-export', '../../outside/manifest')).rejects.toMatchObject({ code: 'PRIVATE_FILE_NOT_FOUND' })
+  })
+
+  it('rejects a payload replaced by a symbolic link when the OS permits creating one', async (context) => {
+    const dataRoot = await temporaryRoot()
+    const backupRoot = await temporaryRoot()
+    const externalRoot = await temporaryRoot()
+    const store = new PrivateFileStore({ dataRoot, backupRoot, databaseName: 'aerocircuit_studio_test', databasePort: 3307 })
+    const manifest = await store.put({ kind: 'component-export', sourceId: 'db03-ui-synthetic-symlink', fileName: 'symbol.json', mediaType: 'application/json', contentBase64: Buffer.from('{"synthetic":true}').toString('base64') })
+    const payloadPath = join(dataRoot, manifest.kind, manifest.storageId, 'payload.json')
+    const outsidePath = join(externalRoot, 'outside.json')
+    await writeFile(outsidePath, '{"outside":true}')
+    await unlink(payloadPath)
+    try { await symlink(outsidePath, payloadPath, 'file') }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EPERM' || (error as NodeJS.ErrnoException).code === 'EACCES' || (error as NodeJS.ErrnoException).code === 'ENOTSUP') return context.skip()
+      throw error
+    }
+    await expect(store.get('component-export', manifest.storageId)).rejects.toMatchObject({ code: 'PRIVATE_FILE_NOT_FOUND' })
   })
 })

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, realpath } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, realpath } from 'node:fs/promises'
 import { basename, join, relative, resolve, sep } from 'node:path'
 
 export type PrivateFileKind = 'component-export' | 'project-export' | 'reference-document' | 'backup-artifact'
@@ -104,7 +104,11 @@ export class PrivateFileStore {
     if (relation.startsWith('..') || resolve(root) === directory) throw Object.assign(new Error('Ruta privada no válida.'), { code: 'PRIVATE_FILE_NOT_FOUND' })
     const actualDirectory = await realpath(directory).catch(() => null)
     if (!actualDirectory || actualDirectory.toLowerCase() !== directory.toLowerCase()) throw Object.assign(new Error('Directorio privado no válido.'), { code: 'PRIVATE_FILE_NOT_FOUND' })
-    const manifest = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8')) as PrivateFileManifest
+    const manifestPath = join(directory, 'manifest.json')
+    const manifestStat = await lstat(manifestPath)
+    const manifestRealPath = await realpath(manifestPath)
+    if (!manifestStat.isFile() || manifestStat.isSymbolicLink() || manifestRealPath.toLowerCase() !== manifestPath.toLowerCase()) throw Object.assign(new Error('Manifiesto privado no válido.'), { code: 'PRIVATE_FILE_NOT_FOUND' })
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as PrivateFileManifest
     if (manifest.kind !== kind || manifest.storageId !== storageId) throw Object.assign(new Error('Manifiesto no coincide con el recurso solicitado.'), { code: 'PRIVATE_FILE_NOT_FOUND' })
     const fileType = types[manifest.mediaType]
     if (!fileType || !mediaTypeAllowed(kind, manifest.mediaType) || (kind === 'backup-artifact') !== (fileType.root === 'backup')) throw Object.assign(new Error('Tipo del manifiesto no permitido.'), { code: 'PRIVATE_FILE_INTEGRITY' })
@@ -113,6 +117,9 @@ export class PrivateFileStore {
     const actualPath = resolve(root, expectedRelativeFile)
     const expectedParent = resolve(directory)
     if (!actualPath.startsWith(`${expectedParent}${sep}`)) throw Object.assign(new Error('La ruta del manifiesto no es válida.'), { code: 'PRIVATE_FILE_NOT_FOUND' })
+    const payloadStat = await lstat(actualPath)
+    const payloadRealPath = await realpath(actualPath).catch(() => null)
+    if (!payloadStat.isFile() || payloadStat.isSymbolicLink() || !payloadRealPath || payloadRealPath.toLowerCase() !== actualPath.toLowerCase()) throw Object.assign(new Error('El archivo privado no puede ser enlace ni salir de su directorio.'), { code: 'PRIVATE_FILE_NOT_FOUND' })
     const content = await readFile(actualPath)
     const checksum = createHash('sha256').update(content).digest('hex')
     if (content.length !== manifest.byteLength || checksum !== manifest.sha256) throw Object.assign(new Error('La integridad SHA-256 del archivo no coincide con el manifiesto.'), { code: 'PRIVATE_FILE_INTEGRITY' })
