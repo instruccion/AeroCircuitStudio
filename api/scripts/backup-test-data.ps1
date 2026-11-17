@@ -40,6 +40,10 @@ $identityParts = ([string]$identity).Trim() -split "`t"
 if ($identityParts.Count -lt 4 -or $identityParts[0] -notmatch '^11\.4\.' -or $identityParts[1] -notmatch 'MariaDB' -or $identityParts[2] -ne '3307' -or $identityParts[3] -ne $database) {
   throw 'La conexión no coincide exactamente con MariaDB 11.4 y aerocircuit_studio_test en 3307; no se inició el respaldo.'
 }
+$triggerNames = @(& $client "--defaults-extra-file=$optionPath" --protocol=tcp --host=127.0.0.1 "--port=$port" "--user=$DatabaseUser" "--database=$database" --batch --skip-column-names --execute='SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() ORDER BY TRIGGER_NAME')
+if ($LASTEXITCODE -ne 0 -or $triggerNames.Count -ne 17) { throw 'La base sintética debe contener exactamente los 17 triggers esperados; no se inició el respaldo.' }
+$tableNames = @(& $client "--defaults-extra-file=$optionPath" --protocol=tcp --host=127.0.0.1 "--port=$port" "--user=$DatabaseUser" "--database=$database" --batch --skip-column-names --execute='SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE=''BASE TABLE'' ORDER BY TABLE_NAME')
+if ($LASTEXITCODE -ne 0 -or $tableNames.Count -eq 0) { throw 'No se pudieron verificar las tablas de origen; no se inició el respaldo.' }
 
 $createdAt = [DateTime]::UtcNow
 $stamp = $createdAt.ToString('yyyyMMddTHHmmssZ')
@@ -57,6 +61,11 @@ try {
   $dumpArguments = @("--defaults-extra-file=`"$optionPath`"", '--protocol=tcp', '--host=127.0.0.1', "--port=$port", "--user=$DatabaseUser", '--single-transaction', '--routines', '--triggers', '--events', '--hex-blob', '--skip-add-drop-database', '--skip-add-drop-table', '--skip-add-drop-trigger', $database)
   $dumpProcess = Start-Process -FilePath $dump -ArgumentList $dumpArguments -RedirectStandardOutput $dumpFile -NoNewWindow -Wait -PassThru
   if ($dumpProcess.ExitCode -ne 0) { throw 'mariadb-dump terminó con error; el manifiesto registrará el resultado fallido.' }
+  $sql = [IO.File]::ReadAllText($dumpFile)
+  $dumpTriggerCount = [regex]::Matches($sql, '(?i)\bTRIGGER\s+[`"a-z0-9_]').Count
+  if ($dumpTriggerCount -ne 17) { throw "El dump contiene $dumpTriggerCount definiciones de trigger; se esperaban 17." }
+  foreach ($triggerName in $triggerNames) { if ($sql -notmatch ("(?i)\bTRIGGER\s+[`"]?" + [regex]::Escape(([string]$triggerName).Trim()) + "[`"]?\s")) { throw "El dump no contiene la definición del trigger $triggerName." } }
+  foreach ($tableName in $tableNames) { if ($sql -notmatch ("(?im)^\s*CREATE\s+TABLE\s+[`"]?" + [regex]::Escape(([string]$tableName).Trim()) + "[`"]?\s")) { throw "El dump no contiene la tabla $tableName." } }
   $hash = Get-FileHash -LiteralPath $dumpFile -Algorithm SHA256
   $artifacts.Add([pscustomobject]@{ name = 'aerocircuit_studio_test.sql'; byteLength = (Get-Item -LiteralPath $dumpFile).Length; sha256 = $hash.Hash.ToLowerInvariant() })
   if ($DataRoot) {
@@ -77,6 +86,9 @@ try {
     result = $result
     origin = [ordered]@{ application = 'AeroCircuit Studio'; database = $database; engine = $identityParts[0]; versionComment = $identityParts[1]; host = '127.0.0.1'; port = $port }
     dumpMode = 'single-database-positional-no-drop'
+    triggerCount = 17
+    triggerNames = @($triggerNames | ForEach-Object { ([string]$_).Trim() })
+    tableNames = @($tableNames | ForEach-Object { ([string]$_).Trim() })
     artifacts = @($artifacts)
   }
   $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $runDirectory 'manifest.json') -Encoding utf8

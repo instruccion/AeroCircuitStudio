@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
-import type { ComponentRecord, ComponentRevision } from './types'
+import type { ComponentRecord, ComponentRevision, SymbolDefinition } from './types'
+import SymbolVectorEditor from './SymbolVectorEditor'
+import { defaultOperationalModel } from './operational-model'
+import { parseSafeSvgGeometry } from './svg-import'
 import { MariaDbSyntheticClient, componentDraftSha256, syntheticModeRequested } from './mariadb-test-client'
 import type { ComponentIdentity, PersistenceStatus, SyntheticComponentDraft } from './mariadb-test-client'
 import { fromSyntheticPersistence, toSyntheticPersistence } from './mariadb-component-mapper'
@@ -54,6 +57,8 @@ export default function SyntheticMariaDbWorkbench({ onBack }: { onBack: () => vo
   const [recoveredPending, setRecoveredPending] = useState(Boolean(initialPending))
   const [comparison, setComparison] = useState<ServerComparison | null>(null)
   const [comparisonOpen, setComparisonOpen] = useState(false)
+  const [editorVisualState, setEditorVisualState] = useState('base')
+  const [representationLevel, setRepresentationLevel] = useState<number | 'base'>('base')
   const revision = record?.revisions.find((item) => item.revisionId === record.currentRevisionId) ?? null
   const editable = revision?.lifecycle === 'draft'
   const requiresComparison = recoveredPending || status === 'error' || status === 'conflicto'
@@ -78,6 +83,8 @@ export default function SyntheticMariaDbWorkbench({ onBack }: { onBack: () => vo
       if (!nextId) { setRecord(null); setRowVersion(0); setStatus('sin-cambios'); return }
       const identity = synthetic.find((item) => item.componentId === nextId)!
       const stored = await client.getRevision(nextId, identity.currentRevisionId!)
+      setRepresentationLevel('base')
+      setEditorVisualState('base')
       setRecord(fromSyntheticPersistence(decodeRevision(stored)))
       setRowVersion(identity.rowVersion)
       setStatus('sin-cambios')
@@ -96,6 +103,8 @@ export default function SyntheticMariaDbWorkbench({ onBack }: { onBack: () => vo
   const openSelected = async (id: string) => {
     if (pending) return
     setSelectedId(id)
+    setRepresentationLevel('base')
+    setEditorVisualState('base')
     const identity = identities.find((item) => item.componentId === id)
     if (!identity?.currentRevisionId) return
     setBusy(true)
@@ -213,7 +222,20 @@ export default function SyntheticMariaDbWorkbench({ onBack }: { onBack: () => vo
     } finally { setBusy(false) }
   }
 
-  const localSummary = revision ? JSON.stringify({ path: revision.symbol.path, ports: revision.ports.map(({ id, label, x, y }) => ({ id, label, x, y })) }, null, 2) : ''
+  const selectedRepresentation = revision ? (representationLevel !== 'base' ? revision.symbolVariants?.find((item) => item.level === representationLevel) ?? revision.symbol : revision.symbol) : undefined
+  const editorRevision = revision && selectedRepresentation ? { ...revision, symbol: selectedRepresentation } : revision
+  const localSummary = revision ? JSON.stringify({ symbol: selectedRepresentation, ports: revision.ports }, null, 2) : ''
+  const addSyntheticRepresentation = () => {
+    if (!revision || !editable || busy || pending) return
+    const occupied = new Set([revision.symbol.level ?? 3, ...(revision.symbolVariants ?? []).map((item) => item.level)])
+    const level = ([1, 2, 3] as const).find((item) => !occupied.has(item))
+    if (!level) { setNotice('La revisión sintética ya tiene los tres niveles de representación.'); return }
+    const variantId = `db03-synthetic-level-${level}`
+    const variant: SymbolDefinition & { variantId: string } = { ...structuredClone(revision.symbol), level, variantId }
+    changeRevision((current) => ({ ...current, symbolVariants: [...(current.symbolVariants ?? []).filter((item) => item.level !== level), variant] }))
+    setRepresentationLevel(level)
+    setEditorVisualState('base')
+  }
 
   return <main className="db03-workbench">
     <header><button type="button" onClick={onBack}>← Volver</button><div><b>AEROCIRCUIT STUDIO / ENSAYO DE PERSISTENCIA</b><strong>MariaDB · aerocircuit_studio_test · datos sintéticos</strong></div><span className={`db03-status db03-${status}`}>{messageForStatus[status]}</span></header>
@@ -224,7 +246,13 @@ export default function SyntheticMariaDbWorkbench({ onBack }: { onBack: () => vo
       <div className="db03-toolbar"><label>Componente de ensayo<select aria-label="Componente sintético de ensayo" value={selectedId} disabled={busy || Boolean(pending)} onChange={(event) => void openSelected(event.target.value)}><option value="">Selecciona un componente sintético</option>{identities.map((item) => <option key={item.componentId} value={item.componentId}>{item.code} · {item.componentId}</option>)}</select></label><button type="button" disabled={busy} onClick={() => void refresh(selectedId || undefined)}>Recargar desde MariaDB</button><button type="button" disabled={busy || Boolean(pending) || !journalReady} onClick={() => void createFixture()}>Crear componente sintético</button></div>
       {record && revision ? <>
         <div className="db03-meta"><span>ID: <code>{record.id}</code></span><span>Revisión: <code>{revision.revisionId}</code></span><span>Estado: <b>{revision.lifecycle}</b></span><span>rowVersion base: <b>{rowVersion}</b></span>{pending && <span>Origen local: <b>{new Date(pending.savedLocallyAt).toLocaleString()}</b></span>}</div>
-        <div className="db03-editor"><label>Nombre<input value={revision.name} disabled={!editable || busy || !journalReady} onChange={(event) => changeRevision((current) => ({ ...current, name: event.target.value }))}/></label><label>Geometría SVG<textarea aria-label="Ruta SVG sintética" value={revision.symbol.path} disabled={!editable || busy || !journalReady} onChange={(event) => changeRevision((current) => ({ ...current, symbol: { ...current.symbol, path: event.target.value } }))}/></label><div className="db03-preview"><svg viewBox={`0 0 ${revision.symbol.width} ${revision.symbol.height}`} role="img" aria-label="Vista previa del componente sintético"><path d={revision.symbol.path} fill="none" stroke="currentColor" strokeWidth="2"/></svg></div></div>
+        <div className="db03-editor"><label>Nombre<input value={revision.name} disabled={!editable || busy || !journalReady} onChange={(event) => changeRevision((current) => ({ ...current, name: event.target.value }))}/></label></div>
+        <div className="db03-representation-controls"><label>Representación sintética<select aria-label="Representación sintética" value={representationLevel} disabled={!editable || busy || !journalReady} onChange={(event) => { setRepresentationLevel(event.target.value === 'base' ? 'base' : Number(event.target.value)); setEditorVisualState('base') }}><option value="base">Base · Nivel {revision.symbol.level ?? 3}</option>{(revision.symbolVariants ?? []).map((item) => <option key={item.variantId} value={item.level}>Variante · Nivel {item.level}</option>)}</select></label><button type="button" disabled={!editable || busy || !journalReady || (revision.symbolVariants?.length ?? 0) >= 2} onClick={addSyntheticRepresentation}>Añadir variante gráfica sintética</button></div>
+        <SymbolVectorEditor key={`${revision.revisionId}:${representationLevel}:${editorVisualState}`} revision={editorRevision!} symbol={selectedRepresentation!} stateOptions={representationLevel === 'base' ? (revision.behavior.operationalModel?.positions ?? defaultOperationalModel(revision.behavior.states).positions).map((position) => ({ id: position.id, label: position.label })) : []} activeState={editorVisualState} onStateChange={setEditorVisualState} onOpenStates={() => setNotice('Las posiciones operativas se mantienen en el modelo de comportamiento; este modo permite editar sus representaciones gráficas existentes.')} readOnly={!editable || busy || !journalReady} onChange={(patch) => changeRevision((current) => {
+          if (representationLevel === 'base') return editorVisualState === 'base' ? { ...current, symbol: patch.symbol, ports: patch.ports } : { ...current, stateVariants: [...(current.stateVariants ?? []).filter((item) => item.stateId !== editorVisualState), { stateId: editorVisualState, symbol: patch.symbol }], ports: patch.ports }
+          const updatedVariant: SymbolDefinition & { variantId: string } = { ...patch.symbol, level: representationLevel as 1 | 2 | 3, variantId: current.symbolVariants?.find((item) => item.level === representationLevel)?.variantId ?? `db03-synthetic-level-${representationLevel}` }
+          return { ...current, symbolVariants: [...(current.symbolVariants ?? []).filter((item) => item.level !== representationLevel), updatedVariant], ports: patch.ports }
+        })} onImportSvg={(file) => { if (!file || !revision) return; void file.text().then((source) => { const geometry = parseSafeSvgGeometry(source, selectedRepresentation?.level ?? 3); changeRevision((current) => representationLevel === 'base' ? ({ ...current, symbol: geometry }) : ({ ...current, symbolVariants: [...(current.symbolVariants ?? []).filter((item) => item.level !== representationLevel), { ...geometry, level: representationLevel as 1 | 2 | 3, variantId: current.symbolVariants?.find((item) => item.level === representationLevel)?.variantId ?? `db03-synthetic-level-${representationLevel}` }] })) }).catch((error: unknown) => setNotice(error instanceof Error ? error.message : 'No se pudo importar la geometría SVG sintética.')) }} onConvertSelection={() => setNotice('Convertir una selección en un componente nuevo no forma parte del ensayo de persistencia.')} />
         <h2>Terminales con identidad estable</h2><table><thead><tr><th>ID</th><th>Etiqueta</th><th>X</th><th>Y</th></tr></thead><tbody>{revision.ports.map((port) => <tr key={port.id}><td><code>{port.id}</code></td><td><input aria-label={`Etiqueta ${port.id}`} value={port.label} disabled={!editable || busy || !journalReady} onChange={(event) => changeRevision((current) => ({ ...current, ports: current.ports.map((item) => item.id === port.id ? { ...item, label: event.target.value, name: event.target.value } : item) }))}/></td><td>{port.x}</td><td>{port.y}</td></tr>)}</tbody></table>
         {pending && <button type="button" disabled={busy} onClick={() => void compareWithServer()}>Comparar borrador con MariaDB</button>}
         <button type="button" className="db03-save" disabled={!editable || busy || status === 'sin-cambios' || status === 'guardado' || !journalReady || (requiresComparison && !comparison?.canRetry)} onClick={() => void save()}>{requiresComparison ? 'Reintentar guardado verificado' : 'Guardar borrador en MariaDB'}</button>
