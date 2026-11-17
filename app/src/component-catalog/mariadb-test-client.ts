@@ -37,16 +37,18 @@ export interface LibraryRegistryDto {
 
 export class MariaDbSyntheticClient {
   readonly baseUrl: string
+  readonly explicitlySynthetic: boolean
   status: PersistenceStatus = 'sin-cambios'
 
   constructor(baseUrl: string, explicitlySynthetic: boolean) {
     const url = new URL(baseUrl)
-    if (!explicitlySynthetic) throw new Error('Activa explícitamente el modo de datos sintéticos antes de usar MariaDB.')
     if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(url.hostname)) throw new Error('El modo DB de ensayo solo admite una API HTTP local.')
     this.baseUrl = url.toString().replace(/\/$/, '')
+    this.explicitlySynthetic = explicitlySynthetic
   }
 
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
+    if (!this.explicitlySynthetic) throw new Error('Activa explícitamente el modo de datos sintéticos antes de usar MariaDB.')
     let response: Response
     try {
       response = await fetch(`${this.baseUrl}${path}`, { ...init, headers: { 'content-type': 'application/json', ...init?.headers } })
@@ -71,6 +73,10 @@ export class MariaDbSyntheticClient {
     return this.request(`/api/v1/components/${encodeURIComponent(componentId)}/revisions/${encodeURIComponent(revisionId)}`)
   }
 
+  async getComponentIdentity(componentId: string): Promise<ComponentIdentity> {
+    return this.request(`/api/v1/components/${encodeURIComponent(componentId)}`)
+  }
+
   async getLibraries(): Promise<LibraryRegistryDto> {
     return this.request('/api/v1/libraries')
   }
@@ -84,9 +90,29 @@ export class MariaDbSyntheticClient {
     return receipt
   }
 
+  async updateDraft(draft: SyntheticComponentDraft): Promise<Record<string, unknown>> {
+    if (draft.expectedRowVersion === undefined) throw new Error('La actualización draft requiere una rowVersion leída.')
+    this.status = 'guardando'
+    const path = `/api/v1/components/${encodeURIComponent(draft.componentId)}/revisions/${encodeURIComponent(draft.revision.revisionId)}/draft`
+    const receipt = await this.request<Record<string, unknown>>(path, { method: 'PUT', body: JSON.stringify(draft) })
+    this.status = 'guardado'
+    return receipt
+  }
+
   markDirty(): void { this.status = 'cambios-pendientes' }
 }
 
 export function syntheticModeRequested(search = window.location.search): boolean {
   return new URLSearchParams(search).get('dbMode') === 'synthetic'
+}
+
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, child: unknown) => child && typeof child === 'object' && !Array.isArray(child) ? Object.fromEntries(Object.entries(child).sort(([a], [b]) => a.localeCompare(b))) : child)
+}
+
+export async function componentDraftSha256(componentId: string, revision: RevisionPayload): Promise<string> {
+  if (!globalThis.crypto?.subtle) throw new Error('Este navegador no permite verificar el recibo SHA-256; el borrador sigue pendiente.')
+  const bytes = new TextEncoder().encode(canonical({ componentId, revision }))
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes)
+  return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, '0')).join('')
 }

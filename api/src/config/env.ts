@@ -1,3 +1,6 @@
+import { isAbsolute, relative as relativePath, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 export interface ApiConfig {
   host: string
   port: number
@@ -12,6 +15,8 @@ export interface ApiConfig {
   requiredMariaDbMajorMinor: '11.4'
   requiredMariaDbHostname: string
   databaseRequired: boolean
+  dataRoot: string | null
+  backupRoot: string | null
 }
 
 function portValue(value: string | undefined, fallback: number, name: string): number {
@@ -44,6 +49,17 @@ export function parseConfig(env: NodeJS.ProcessEnv): ApiConfig {
   if (requiredMariaDbMajorMinor !== '11.4') throw new Error('DB-02 requiere MariaDB 11.4.')
   const requiredMariaDbHostname = env.DATABASE_REQUIRED_HOSTNAME ?? ''
   if (!/^[A-Za-z0-9.-]{1,128}$/.test(requiredMariaDbHostname)) throw new Error('DATABASE_REQUIRED_HOSTNAME debe identificar la instancia WampServer verificada.')
+  const dataRoot = env.AEROCIRCUIT_DATA_ROOT?.trim() || null
+  const backupRoot = env.AEROCIRCUIT_BACKUP_ROOT?.trim() || null
+  for (const [name, value] of [['AEROCIRCUIT_DATA_ROOT', dataRoot], ['AEROCIRCUIT_BACKUP_ROOT', backupRoot]] as const) {
+    if (value && !isAbsolute(value)) throw new Error(`${name} debe ser una ruta absoluta fuera del proyecto.`)
+  }
+  if (dataRoot && backupRoot && (isPathWithin(dataRoot, backupRoot) || isPathWithin(backupRoot, dataRoot))) throw new Error('El almacenamiento de datos y los respaldos deben usar destinos separados, sin anidamiento.')
+  for (const value of [dataRoot, backupRoot]) {
+    if (!value) continue
+    const relative = relativePath(projectRoot(), resolve(value))
+    if (relative === '' || (!relative.startsWith('..') && !isAbsolute(relative))) throw new Error('Las raíces privadas no pueden estar dentro del repositorio ni de su directorio público.')
+  }
   return {
     host,
     port: portValue(env.PORT, 3301, 'PORT'),
@@ -58,5 +74,16 @@ export function parseConfig(env: NodeJS.ProcessEnv): ApiConfig {
     requiredMariaDbMajorMinor,
     requiredMariaDbHostname,
     databaseRequired: env.DATABASE_REQUIRED === 'true',
+    dataRoot: dataRoot ? resolve(dataRoot) : null,
+    backupRoot: backupRoot ? resolve(backupRoot) : null,
   }
+}
+
+function projectRoot(): string {
+  return resolve(fileURLToPath(new URL('../../../', import.meta.url)))
+}
+
+function isPathWithin(parent: string, child: string): boolean {
+  const relative = relativePath(resolve(parent).toLowerCase(), resolve(child).toLowerCase())
+  return relative === '' || (!relative.startsWith('..') && !isAbsolute(relative))
 }

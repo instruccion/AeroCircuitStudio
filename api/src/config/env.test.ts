@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { resolve } from 'node:path'
 import { parseConfig } from './env.js'
 
 const valid = { DB_NAME: 'aerocircuit_studio_test', DB_USER: 'aerocircuit_app', DB_PASSWORD: 'local-test-only', MIGRATION_DB_USER: 'aerocircuit_migrator', MIGRATION_DB_PASSWORD: 'migration-test-only', CORS_ORIGINS: 'http://127.0.0.1:5174,http://127.0.0.1:5173', DATABASE_REQUIRED_HOSTNAME: 'QLMIQ001LEA77' }
@@ -19,5 +20,13 @@ describe('parseConfig', () => {
     expect(() => parseConfig({ ...valid, HOST: '0.0.0.0' })).toThrow(/loopback/)
     expect(() => parseConfig({ ...valid, DB_HOST: '192.168.1.2' })).toThrow(/127.0.0.1/)
     expect(() => parseConfig({ ...valid, CORS_ORIGINS: '*' })).toThrow(/CORS_ORIGINS/)
+  })
+  it('solo acepta raíces privadas absolutas fuera del proyecto y respaldo separado', () => {
+    expect(() => parseConfig({ ...valid, AEROCIRCUIT_DATA_ROOT: resolve('private-test-data') })).toThrow(/dentro del repositorio/)
+    expect(() => parseConfig({ ...valid, AEROCIRCUIT_DATA_ROOT: 'relative\\private-data' })).toThrow(/absoluta/)
+    expect(() => parseConfig({ ...valid, AEROCIRCUIT_DATA_ROOT: 'C:\\Private\\Aero\\data', AEROCIRCUIT_BACKUP_ROOT: 'C:\\Private\\Aero\\data\\backups' })).toThrow(/sin anidamiento/)
+    const config = parseConfig({ ...valid, AEROCIRCUIT_DATA_ROOT: 'C:\\Users\\test\\AppData\\Local\\AeroCircuitStudio\\data', AEROCIRCUIT_BACKUP_ROOT: 'E:\\AeroCircuitStudio\\backups' })
+    expect(config.dataRoot).toContain('AeroCircuitStudio')
+    expect(config.backupRoot).toContain('backups')
   })
 })

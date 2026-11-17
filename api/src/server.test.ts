@@ -24,4 +24,12 @@ describe('API health and failure boundary', () => {
     await expect(app.ready()).rejects.toThrow(/MariaDB/)
     await app.close()
   })
+  it('does not create or serve a private export root until an external path is configured', async () => {
+    const pool = { query: vi.fn(async () => { throw new Error('connection refused') }), end: vi.fn() }
+    const { app } = await buildServer({ env, pool: pool as unknown as Pool, strictDatabase: false })
+    const response = await app.inject({ method: 'POST', url: '/api/v1/private-files', payload: { kind: 'component-export', sourceId: 'db03-ui-synthetic-test', fileName: 'sample.json', mediaType: 'application/json', contentBase64: Buffer.from('{"synthetic":true}').toString('base64') } })
+    expect(response.statusCode).toBe(503)
+    expect(response.json().error).toBe('PRIVATE_STORAGE_UNCONFIGURED')
+    await app.close()
+  })
 })

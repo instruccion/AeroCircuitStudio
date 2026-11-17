@@ -14,6 +14,8 @@ import { groupPathForChild } from './component-catalog/vector-groups'
 import { DEFAULT_GRAPHIC_STROKE, splitSvgSubpaths, svgDashArray } from './component-catalog/vector-geometry'
 import { addLibraryMemberships, createLibrary, createLibraryCategory, DEFAULT_LIBRARY_REGISTRY, localLibraryRepository, removeLibraryMembership, renameLibrary, renameLibraryCategory } from './component-catalog/libraries'
 import type { LibraryCategory, LibraryMembership, LibraryRegistry } from './component-catalog/libraries'
+import SyntheticMariaDbWorkbench from './component-catalog/SyntheticMariaDbWorkbench'
+import { syntheticModeRequested } from './component-catalog/mariadb-test-client'
 import './ComponentStudio.css'
 
 const tabs = ['Identificación', 'Símbolo', 'Terminales', 'Características', 'Estados y posiciones', 'Comportamiento', 'Fallas', 'Validación'] as const
@@ -124,7 +126,7 @@ function StateVariantPanel({ revision, activeState, onSelectState, onAddPosition
   </section>
 }
 
-export default function ComponentStudio({ onBack }: { onBack: () => void }) {
+function LocalComponentStudio({ onBack }: { onBack: () => void }) {
   const [initialCatalog] = useState(readInitialCatalog)
   const [initialLibraries] = useState(() => readInitialLibraryRegistry(new Set(initialCatalog.catalog.components.map((item) => item.id))))
   const [catalog, setCatalog] = useState<ComponentCatalog>(initialCatalog.catalog)
@@ -455,4 +457,8 @@ export default function ComponentStudio({ onBack }: { onBack: () => void }) {
     {membershipDialogOpen && <div className="cs-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setMembershipDialogOpen(false) }} onKeyDown={(event) => { if (event.key === 'Escape') setMembershipDialogOpen(false) }}><section className="cs-membership-dialog" role="dialog" aria-modal="true" aria-labelledby="cs-membership-title"><header><div><span className="cs-kicker">BIBLIOTECA LOCAL</span><h2 id="cs-membership-title">Asociar símbolos existentes</h2></div><button type="button" aria-label="Cerrar" onClick={() => setMembershipDialogOpen(false)}>×</button></header><p>Se guarda una ubicación organizativa por ID maestro; no se copia ni modifica la definición del componente.</p><div className="cs-grid2"><label>Biblioteca de destino<select aria-label="Biblioteca de destino" value={membershipTargetLibraryId} onChange={(event) => { setMembershipTargetLibraryId(event.target.value); setMembershipTargetCategoryId('') }}>{activeLibraries.map((library) => <option key={library.id} value={library.id}>{library.name}</option>)}</select></label><label>Categoría de destino<select aria-label="Categoría de destino" value={membershipTargetCategoryId} onChange={(event) => setMembershipTargetCategoryId(event.target.value)}><option value="">Sin categoría</option>{libraryRegistry.categories.filter((category) => category.libraryId === membershipTargetLibraryId).sort((a, b) => a.order - b.order).map((category) => <option key={category.id} value={category.id}>{getLibraryCategoryPath(libraryRegistry, category).replace(`${activeLibraries.find((library) => library.id === membershipTargetLibraryId)?.name} / `, '')}</option>)}</select></label></div><label className="cs-association-search">Buscar por nombre o código<input autoFocus value={membershipSearch} onChange={(event) => setMembershipSearch(event.target.value)} placeholder="Nombre o código…"/></label><div className="cs-association-results" aria-label="Símbolos disponibles">{catalog.components.filter((candidate) => { const item = currentRevision(candidate); return `${item.name} ${item.code}`.toLowerCase().includes(membershipSearch.toLowerCase()) }).map((candidate) => { const item = currentRevision(candidate); const exists = targetMembershipExists(candidate.id); const checked = exists || membershipSelection.includes(candidate.id); return <label key={candidate.id} className={exists ? 'already-associated' : ''}><input type="checkbox" checked={checked} disabled={exists} onChange={(event) => setMembershipSelection((current) => event.target.checked ? [...current, candidate.id] : current.filter((id) => id !== candidate.id))}/><SymbolThumbnail symbol={item.symbol}/><span>{item.name}<small>{item.code}{exists ? ' · Ya asociado' : ''}</small></span></label>})}</div><footer><span>{selectedMembershipAdditions.length} símbolo(s) nuevo(s)</span><div><button type="button" onClick={() => setMembershipDialogOpen(false)}>Cancelar</button><button type="button" className="cs-primary" disabled={Boolean(libraryRegistryError) || selectedMembershipAdditions.length === 0} onClick={saveMembershipAssociations}>Confirmar asociación</button></div></footer><small className="cs-help">Origen: {membershipDialogOrigin === 'category' ? selectedCategoryPath ?? 'categoría seleccionada' : `ficha de ${revision.name}`} · Las membresías exactas existentes no se duplican.</small></section></div>}
     <footer className="cs-statusbar"><span>Biblioteca general / {revision.family} / {revision.code}</span><span>Esquema JSON v{catalog.schemaVersion}</span></footer>
   </main>
+}
+
+export default function ComponentStudio({ onBack }: { onBack: () => void }) {
+  return syntheticModeRequested() ? <SyntheticMariaDbWorkbench onBack={onBack} /> : <LocalComponentStudio onBack={onBack} />
 }

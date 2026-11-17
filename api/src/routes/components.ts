@@ -40,6 +40,22 @@ async function insertRevision(connection: PoolConnection, componentId: string, r
   for (const transition of revision.transitions) await connection.execute('INSERT INTO component_state_transitions (revision_id,transition_id,from_state_id,to_state_id,transition_json) VALUES (?,?,?,?,?)', [revision.revisionId, transition.transitionId, transition.fromStateId, transition.toStateId, canonical(transition.data)])
 }
 
+async function replaceDraftContents(connection: PoolConnection, componentId: string, revision: RevisionInput): Promise<void> {
+  await connection.execute('UPDATE component_revisions SET version_label=?,metadata_json=? WHERE component_id=? AND revision_id=? AND lifecycle=\'draft\'', [revision.versionLabel,canonical(revision.metadata),componentId,revision.revisionId])
+  await connection.execute('DELETE FROM component_state_transitions WHERE revision_id=?', [revision.revisionId])
+  await connection.execute('DELETE FROM component_operational_states WHERE revision_id=?', [revision.revisionId])
+  await connection.execute('DELETE FROM component_terminal_positions WHERE revision_id=?', [revision.revisionId])
+  await connection.execute('DELETE FROM component_terminals WHERE revision_id=?', [revision.revisionId])
+  await connection.execute('DELETE FROM component_representations WHERE component_id=? AND revision_id=?', [componentId,revision.revisionId])
+  for (const representation of revision.representations) {
+    await connection.execute('INSERT INTO component_representations (representation_id,component_id,revision_id,symbol_level,variant_id,width,height,geometry_json,geometry_sha256) VALUES (?,?,?,?,?,?,?,?,?)', [representation.representationId,componentId,revision.revisionId,representation.level,representation.variantId,representation.width,representation.height,canonical(representation.geometry),digest(representation.geometry)])
+  }
+  for (const terminal of revision.terminals) await connection.execute('INSERT INTO component_terminals (revision_id,terminal_id,domain,interface_id,direction,role_name,properties_json) VALUES (?,?,?,?,?,?,?)', [revision.revisionId,terminal.terminalId,terminal.domain,terminal.interfaceId,terminal.direction,terminal.roleName,canonical(terminal.properties)])
+  for (const representation of revision.representations) for (const position of representation.positions) await connection.execute('INSERT INTO component_terminal_positions (revision_id,representation_id,terminal_id,x,y) VALUES (?,?,?,?,?)', [revision.revisionId,representation.representationId,position.terminalId,position.x,position.y])
+  for (const state of revision.states) await connection.execute('INSERT INTO component_operational_states (revision_id,state_id,label,state_kind,is_initial,state_json) VALUES (?,?,?,?,?,?)', [revision.revisionId,state.stateId,state.label,state.kind,state.initial,canonical(state.data)])
+  for (const transition of revision.transitions) await connection.execute('INSERT INTO component_state_transitions (revision_id,transition_id,from_state_id,to_state_id,transition_json) VALUES (?,?,?,?,?)', [revision.revisionId,transition.transitionId,transition.fromStateId,transition.toStateId,canonical(transition.data)])
+}
+
 export function registerComponentRoutes(app: FastifyInstance, pool: Pool): void {
   // Consulta explícita de identidades; no aporta valores predeterminados si el almacén está vacío.
   app.get('/api/v1/components', async () => {
@@ -93,6 +109,34 @@ export function registerComponentRoutes(app: FastifyInstance, pool: Pool): void 
     })
     if (!receipt) return reply.code(404).send({ error:'NOT_FOUND', message:'No existe esa definición.' })
     return reply.code(201).send(receipt)
+  })
+
+  app.put<{ Params:{componentId:string;revisionId:string}; Body:ComponentInput & { expectedRowVersion:number } }>('/api/v1/components/:componentId/revisions/:revisionId/draft', { schema: { params:{type:'object',required:['componentId','revisionId'],properties:{componentId:id,revisionId:id}}, body:{...bodySchema,required:['componentId','code','expectedRowVersion','revision'],properties:{...bodySchema.properties,expectedRowVersion:{type:'integer',minimum:1}}} } }, async (request, reply) => {
+    const { componentId,revisionId } = request.params
+    const { expectedRowVersion,revision } = request.body
+    if (request.body.componentId !== componentId || revision.revisionId !== revisionId) return reply.code(400).send({error:'INVALID_REQUEST',message:'Los IDs de ruta y cuerpo deben coincidir.'})
+    if (revision.lifecycle !== 'draft') return reply.code(422).send({error:'DRAFT_ONLY',message:'Solo se puede guardar una revisión draft.'})
+    const receipt = await inTransaction(pool, async (connection) => {
+      const [definitions] = await connection.execute<RowDataPacket[]>('SELECT current_revision_id,row_version FROM component_definitions WHERE component_id=? FOR UPDATE',[componentId])
+      if (!definitions.length) return null
+      const definition = definitions[0] as RowDataPacket & {current_revision_id:string;row_version:number}
+      if (Number(definition.row_version) !== expectedRowVersion) throw Object.assign(new Error('La definición cambió desde la lectura.'),{code:'VERSION_CONFLICT'})
+      if (definition.current_revision_id !== revisionId) throw Object.assign(new Error('Solo se puede editar la revisión vigente.'),{code:'REVISION_NOT_EDITABLE'})
+      const [revisions] = await connection.execute<RowDataPacket[]>('SELECT revision_number,lifecycle FROM component_revisions WHERE component_id=? AND revision_id=? FOR UPDATE',[componentId,revisionId])
+      const currentRevision = revisions[0] as (RowDataPacket & {revision_number:number;lifecycle:string}) | undefined
+      if (!currentRevision) return null
+      if (currentRevision.lifecycle !== 'draft' || Number(currentRevision.revision_number) !== revision.revisionNumber) throw Object.assign(new Error('La revisión ya no es un borrador editable.'),{code:'REVISION_NOT_EDITABLE'})
+      const [instanceRows] = await connection.execute<RowDataPacket[]>('SELECT instance_id FROM component_instances WHERE component_id=? AND revision_id=? LIMIT 1',[componentId,revisionId])
+      if (instanceRows.length) throw Object.assign(new Error('La revisión está fijada en uno o más esquemáticos; crea una revisión nueva para preservar esos planos.'),{code:'REVISION_IN_USE'})
+      await replaceDraftContents(connection,componentId,revision)
+      const [updated] = await connection.execute('UPDATE component_definitions SET row_version=row_version+1 WHERE component_id=? AND row_version=?',[componentId,expectedRowVersion])
+      if (!('affectedRows' in updated) || updated.affectedRows !== 1) throw Object.assign(new Error('Conflicto optimista.'),{code:'VERSION_CONFLICT'})
+      const contentSha256 = digest({componentId,revision})
+      await connection.execute('INSERT INTO change_history (aggregate_type,aggregate_id,action,occurred_at,change_json) VALUES (?,?,?,UTC_TIMESTAMP(6),?)',['component',componentId,'update-draft',canonical({revisionId,contentSha256})])
+      return {aggregateId:componentId,rowVersion:expectedRowVersion+1,savedAt:new Date().toISOString(),contentSha256}
+    })
+    if (!receipt) return reply.code(404).send({error:'NOT_FOUND',message:'No se encontró el componente o borrador.'})
+    return reply.send(receipt)
   })
 
   app.get<{ Params:{componentId:string;revisionId:string} }>('/api/v1/components/:componentId/revisions/:revisionId', { schema:{params:{type:'object',required:['componentId','revisionId'],properties:{componentId:id,revisionId:id}}} }, async (request, reply) => {
