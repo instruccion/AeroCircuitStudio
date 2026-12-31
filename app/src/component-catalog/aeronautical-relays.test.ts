@@ -4,7 +4,9 @@ import {
   AERONAUTICAL_RELAY_MODELS,
   BOEING_WDM_COIL_MECHANICAL_ANCHOR,
   BOEING_WDM_COIL_PATH,
+  BOEING_WDM_COMPOSITE_TEMPLATES,
   BOEING_WDM_RELAY_MODELS,
+  createBoeingWdmCompositeRelayRepresentation,
   createBoeingWdmContactGroupRepresentation,
   createDoubleCoilRelayStructure,
   createParametricWdmRelayModel,
@@ -375,6 +377,104 @@ describe('Biblioteca de relés aeronáuticos y componentes compuestos (Fase 2.1)
             ],
           },
         ],
+      }),
+    ).not.toThrow()
+  })
+
+  it('ensambla relés compuestos Boeing WDM K2 (5 puertos), R352 (8 puertos), R276 (14 puertos) y N=6 (20 puertos) con enlace mecánico único y bordes LRU', () => {
+    const k2 = BOEING_WDM_COMPOSITE_TEMPLATES.find((t) => t.id === 'boeing.wdm.composite.k2')!
+    const r352 = BOEING_WDM_COMPOSITE_TEMPLATES.find((t) => t.id === 'boeing.wdm.composite.r352')!
+    const r276 = BOEING_WDM_COMPOSITE_TEMPLATES.find((t) => t.id === 'boeing.wdm.composite.r276')!
+    const sixGroups = createBoeingWdmCompositeRelayRepresentation({
+      id: 'boeing.wdm.composite.n6',
+      code: 'WDM-N6',
+      name: 'Relé WDM 6 grupos',
+      contactGroupCount: 6,
+      contactSide: 'left',
+      lruBorder: 'incomplete-z-right',
+    })
+
+    expect(k2.ports).toHaveLength(5)
+    expect(r352.ports).toHaveLength(8)
+    expect(r276.ports).toHaveLength(14)
+    expect(sixGroups.ports).toHaveLength(20)
+
+    expect(k2.symbol.height).toBe(160)
+    expect(r352.symbol.height).toBe(220)
+    expect(r276.symbol.height).toBe(340)
+    expect(sixGroups.symbol.height).toBe(460)
+
+    for (const template of [k2, r352, r276, sixGroups]) {
+      expect(template.mechanicalAxisX).toBe(BOEING_WDM_COIL_MECHANICAL_ANCHOR.x)
+      const dashedSubpaths = template.symbol.pathSubpaths?.filter((s) => s.stroke?.dash === 'dashed') ?? []
+      expect(dashedSubpaths).toHaveLength(1)
+      const mechSubpath = dashedSubpaths[0]
+      expect(mechSubpath.id).toBe(template.mechanicalLinkSubpathId)
+      expect(mechSubpath.stroke?.dashLength).toBe(4)
+      expect(mechSubpath.stroke?.dashGap).toBe(3)
+      const expectedCoilAnchorY = 10 + template.contactGroupCount * 60 + BOEING_WDM_COIL_MECHANICAL_ANCHOR.y
+      expect(mechSubpath.d).toBe(`M 36 32 V ${expectedCoilAnchorY}`)
+      expect(template.ports.some((p) => p.x === template.mechanicalAxisX)).toBe(false)
+      for (const p of template.ports) {
+        expect(p.x).toBeGreaterThanOrEqual(0)
+        expect(p.x).toBeLessThanOrEqual(template.symbol.width)
+        expect(p.y).toBeGreaterThanOrEqual(0)
+        expect(p.y).toBeLessThanOrEqual(template.symbol.height)
+      }
+    }
+
+    expect(k2.lruBorder).toBe('complete')
+    expect(r352.lruBorder).toBe('incomplete-z-left')
+    expect(r276.lruBorder).toBe('complete')
+    expect(sixGroups.lruBorder).toBe('incomplete-z-right')
+
+    const r352X2 = r352.ports.find((p) => p.id === 'X2')!
+    const r352X1 = r352.ports.find((p) => p.id === 'X1')!
+    expect(r352X2.y).toBeLessThan(r352X1.y)
+
+    const zeroComposite = createBoeingWdmCompositeRelayRepresentation({
+      id: 'boeing.wdm.composite.zero',
+      code: 'WDM-0',
+      name: 'Relé WDM 0',
+      contactGroupCount: 0,
+    })
+    expect(zeroComposite.contactGroupCount).toBe(1)
+    expect(zeroComposite.ports).toHaveLength(5)
+
+    const nanComposite = createBoeingWdmCompositeRelayRepresentation({
+      id: 'boeing.wdm.composite.nan',
+      code: 'WDM-NAN',
+      name: 'Relé WDM NaN',
+      contactGroupCount: Number.NaN,
+    })
+    expect(nanComposite.contactGroupCount).toBe(1)
+
+    const leftSafe = createBoeingWdmCompositeRelayRepresentation({
+      id: 'boeing.wdm.composite.left-safe',
+      code: 'WDM-L',
+      name: 'Relé WDM izquierda',
+      contactGroupCount: 2,
+      contactSide: 'left',
+      lruBorder: 'incomplete-z-right',
+    })
+    expect(leftSafe.ports.slice(0, 6).every((p) => p.x === 0)).toBe(true)
+
+    expect(() =>
+      createBoeingWdmCompositeRelayRepresentation({
+        id: 'boeing.wdm.composite.invalid',
+        code: 'WDM-ERR',
+        name: 'Relé inválido',
+        contactGroupCount: 1,
+        contactSide: 'left',
+        lruBorder: 'incomplete-z-left',
+      }),
+    ).toThrow()
+
+    expect(() =>
+      assertValidCatalog({
+        schemaVersion: 1,
+        catalogId: 'boeing-wdm-composite-test',
+        components: [k2.record, r352.record, r276.record, sixGroups.record],
       }),
     ).not.toThrow()
   })

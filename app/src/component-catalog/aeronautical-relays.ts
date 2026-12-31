@@ -397,6 +397,229 @@ export function createBoeingWdmContactGroupRepresentation(
   }
 }
 
+export type BoeingWdmLruBorderStyle = 'complete' | 'incomplete-z-left' | 'incomplete-z-right'
+
+export interface BoeingWdmCompositeRelayOptions {
+  id: string
+  code: string
+  name: string
+  contactGroupCount: number
+  coilTopLabel?: string
+  coilBottomLabel?: string
+  contactSide?: 'left' | 'right'
+  lruBorder?: BoeingWdmLruBorderStyle
+  validationStatus?: 'unvalidated'
+}
+
+export interface BoeingWdmCompositeRelayTemplate {
+  id: string
+  code: string
+  name: string
+  contactGroupCount: number
+  lruBorder: BoeingWdmLruBorderStyle
+  mechanicalAxisX: number
+  mechanicalLinkSubpathId: string
+  symbol: SymbolDefinition
+  ports: ComponentPort[]
+  record: ComponentRecord
+}
+
+function translateSvgPath(path: string, dx: number, dy: number): string {
+  return path.replace(
+    /([ML])\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)|([HV])\s*(-?\d+(?:\.\d+)?)|A\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(\d+)\s+(\d+)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g,
+    (match, ml, x, y, hv, v, rx, ry, rot, large, sweep, ax, ay) => {
+      if (ml) return `${ml} ${Number(x) + dx} ${Number(y) + dy}`
+      if (hv === 'H') return `H ${Number(v) + dx}`
+      if (hv === 'V') return `V ${Number(v) + dy}`
+      if (rx) return `A ${rx} ${ry} ${rot} ${large} ${sweep} ${Number(ax) + dx} ${Number(ay) + dy}`
+      return match
+    },
+  )
+}
+
+function buildLruBorderPath(style: BoeingWdmLruBorderStyle, width: number, height: number): string {
+  const left = 4
+  const right = width - 4
+  const top = 4
+  const bottom = height - 4
+  const midY = Math.round(height / 2)
+  if (style === 'incomplete-z-left') {
+    return `M ${left} ${top} H ${right} V ${bottom} H ${left} M ${left} ${top} V ${midY - 8} L ${left + 5} ${midY} L ${left - 2} ${midY + 6} L ${left} ${midY + 10} V ${bottom}`
+  }
+  if (style === 'incomplete-z-right') {
+    return `M ${left} ${top} H ${right} M ${left} ${top} V ${bottom} H ${right} M ${right} ${top} V ${midY - 8} L ${right - 5} ${midY} L ${right + 2} ${midY + 6} L ${right} ${midY + 10} V ${bottom}`
+  }
+  return `M ${left} ${top} H ${right} V ${bottom} H ${left} Z`
+}
+
+/**
+ * Ensambla un relé Boeing WDM completo (N grupos de contactos + bobina Opción A)
+ * con una única línea discontinua vertical no conductora (`x = 36`) y contorno LRU.
+ * No debe combinarse `incomplete-z-left` con `contactSide: 'left'` ni
+ * `incomplete-z-right` con `contactSide: 'right'` para evitar que el corte Z
+ * cruce los conductores de terminales.
+ * Nota de tema (ADR-013): los colores hexadecimales `#111827` cumplen `schema.json`
+ * y pueden mapearse a token de trazo claro en tema oscuro al renderizar.
+ */
+export function createBoeingWdmCompositeRelayRepresentation(
+  options: BoeingWdmCompositeRelayOptions,
+): BoeingWdmCompositeRelayTemplate {
+  const safeCount = Number.isFinite(options.contactGroupCount) ? options.contactGroupCount : 1
+  const count = Math.max(1, Math.floor(safeCount))
+  const side = options.contactSide ?? 'right'
+  const lruBorder = options.lruBorder ?? 'complete'
+  if (
+    (lruBorder === 'incomplete-z-left' && side === 'left') ||
+    (lruBorder === 'incomplete-z-right' && side === 'right')
+  ) {
+    throw new Error(`El borde LRU '${lruBorder}' no es compatible con contactSide '${side}' porque cruza los terminales.`)
+  }
+  const width = 90
+  const topMargin = 10
+  const groupHeight = 60
+  const coilHeight = 80
+  const bottomMargin = 10
+  const height = topMargin + count * groupHeight + coilHeight + bottomMargin
+  const coilY = topMargin + count * groupHeight
+
+  const coilRep = createBoeingWdmCoilRepresentation({
+    topLabel: options.coilTopLabel,
+    bottomLabel: options.coilBottomLabel,
+  })
+
+  const pathParts: string[] = []
+  const primitives: SymbolDefinition['primitives'] = []
+  const ports: ComponentPort[] = []
+
+  for (let i = 0; i < count; i += 1) {
+    const group = contactGroupName(i)
+    const yOffset = topMargin + i * groupHeight
+    const groupRep = createBoeingWdmContactGroupRepresentation({
+      groupId: group,
+      side,
+      pinLabels: { energized: `${group}1`, common: `${group}2`, rest: `${group}3` },
+    })
+    pathParts.push(translateSvgPath(groupRep.symbol.path, 0, yOffset))
+    for (const prim of groupRep.symbol.primitives) {
+      primitives.push({
+        ...prim,
+        points: prim.points.map((val, idx) => (idx % 2 === 1 ? val + yOffset : val)),
+      })
+    }
+    for (const p of groupRep.ports) {
+      ports.push({ ...p, y: p.y + yOffset })
+    }
+  }
+
+  pathParts.push(translateSvgPath(coilRep.symbol.path, 0, coilY))
+  for (const p of coilRep.ports) {
+    ports.push({ ...p, y: p.y + coilY })
+  }
+
+  const mechanicalAxisX = BOEING_WDM_COIL_MECHANICAL_ANCHOR.x
+  const firstAnchorY = topMargin + 22
+  const coilAnchorY = coilY + BOEING_WDM_COIL_MECHANICAL_ANCHOR.y
+  const mechanicalLinkSubpathId = `${options.id}-mechanical-link`
+  const lruBorderSubpathId = `${options.id}-lru-border`
+
+  const symbol: SymbolDefinition = {
+    width,
+    height,
+    path: pathParts.join(' '),
+    level: 3,
+    primitives,
+    pathSubpaths: [
+      {
+        id: mechanicalLinkSubpathId,
+        d: `M ${mechanicalAxisX} ${firstAnchorY} V ${coilAnchorY}`,
+        offsetX: 0,
+        offsetY: 0,
+        stroke: {
+          width: 1.2,
+          color: '#111827',
+          dash: 'dashed',
+          dashLength: 4,
+          dashGap: 3,
+          lineCap: 'butt',
+          lineJoin: 'miter',
+        },
+      },
+      {
+        id: lruBorderSubpathId,
+        d: buildLruBorderPath(lruBorder, width, height),
+        offsetX: 0,
+        offsetY: 0,
+        stroke: {
+          width: 2.5,
+          color: '#111827',
+          dash: 'solid',
+          lineCap: 'square',
+          lineJoin: 'miter',
+        },
+      },
+    ],
+    mirrorX: false,
+    mirrorY: false,
+  }
+
+  const record = buildRelayRecord(options.id, options.code, options.name, 58, symbol, ports)
+  record.revisions[0].validation = {
+    graphics: 'draft',
+    connectivity: 'draft',
+    physics: 'unknown',
+    references: [
+      `Boeing WDM Ensamblado Compuesto (${count} grupo(s), borde LRU: ${lruBorder}, anclaje mecánico x=${mechanicalAxisX})`,
+      `Estado documental: ${options.validationStatus ?? 'unvalidated'}`,
+    ],
+  }
+
+  return {
+    id: options.id,
+    code: options.code,
+    name: options.name,
+    contactGroupCount: count,
+    lruBorder,
+    mechanicalAxisX,
+    mechanicalLinkSubpathId,
+    symbol,
+    ports,
+    record,
+  }
+}
+
+export const BOEING_WDM_COMPOSITE_TEMPLATES: readonly BoeingWdmCompositeRelayTemplate[] = [
+  createBoeingWdmCompositeRelayRepresentation({
+    id: 'boeing.wdm.composite.k2',
+    code: 'WDM-K2',
+    name: 'Relé Boeing WDM K2 (1 grupo A)',
+    contactGroupCount: 1,
+    coilTopLabel: 'X1',
+    coilBottomLabel: 'X2',
+    lruBorder: 'complete',
+    validationStatus: 'unvalidated',
+  }),
+  createBoeingWdmCompositeRelayRepresentation({
+    id: 'boeing.wdm.composite.r352',
+    code: 'WDM-R352',
+    name: 'Relé Boeing WDM R352 (2 grupos A–B)',
+    contactGroupCount: 2,
+    coilTopLabel: 'X2',
+    coilBottomLabel: 'X1',
+    lruBorder: 'incomplete-z-left',
+    validationStatus: 'unvalidated',
+  }),
+  createBoeingWdmCompositeRelayRepresentation({
+    id: 'boeing.wdm.composite.r276',
+    code: 'WDM-R276',
+    name: 'Relé Boeing WDM R276 (4 grupos A–D)',
+    contactGroupCount: 4,
+    coilTopLabel: 'X1',
+    coilBottomLabel: 'X2',
+    lruBorder: 'complete',
+    validationStatus: 'unvalidated',
+  }),
+]
+
 export function createParametricWdmRelayModel(params: {
   id: string
   code: string
