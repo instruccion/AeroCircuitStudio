@@ -339,6 +339,12 @@ export interface BoeingWdmContactGroupTemplate extends CompositeRepresentationTe
   side: 'left' | 'right'
 }
 
+/**
+ * Anclaje mecánico sobre el centro de la cuchilla (`y = 22`).
+ * Nota de trazado: la línea discontinua de acoplamiento parte desde la bobina
+ * en `x = 36` (`BOEING_WDM_COIL_MECHANICAL_ANCHOR`) hacia el centro de la cuchilla
+ * del grupo (`x = 31` en `side: 'right'` con offset de `-5`, o `x = 59` en `side: 'left'`).
+ */
 export function getBoeingWdmContactGroupMechanicalAnchor(side: 'left' | 'right' = 'right'): { x: number; y: number } {
   return side === 'left' ? { x: 59, y: 22 } : { x: 31, y: 22 }
 }
@@ -354,8 +360,27 @@ export function createBoeingWdmContactGroupRepresentation(
   const portX = side === 'left' ? 0 : 90
   const path =
     side === 'left'
-      ? 'M 0 14 H 48 M 56 14 A 4 4 0 1 0 48 14 A 4 4 0 1 0 56 14 M 0 30 H 64 M 72 30 A 4 4 0 1 0 64 30 A 4 4 0 1 0 72 30 M 65 27 L 52 18 M 0 46 H 48 M 56 46 L 48 42 L 48 50 Z'
-      : 'M 42 14 H 90 M 42 14 A 4 4 0 1 0 34 14 A 4 4 0 1 0 42 14 M 26 30 H 90 M 26 30 A 4 4 0 1 0 18 30 A 4 4 0 1 0 26 30 M 25 27 L 38 18 M 42 46 H 90 M 34 46 L 42 42 L 42 50 Z'
+      ? 'M 0 14 H 48 M 56 14 A 4 4 0 1 0 48 14 A 4 4 0 1 0 56 14 M 0 30 H 64 M 72 30 A 4 4 0 1 0 64 30 A 4 4 0 1 0 72 30 M 64.8 27.6 L 52 18 M 0 46 H 48'
+      : 'M 42 14 H 90 M 42 14 A 4 4 0 1 0 34 14 A 4 4 0 1 0 42 14 M 26 30 H 90 M 26 30 A 4 4 0 1 0 18 30 A 4 4 0 1 0 26 30 M 25.2 27.6 L 38 18 M 42 46 H 90'
+  const trianglePoints = side === 'left' ? [48, 46, 56, 46, 52, 39] : [34, 46, 42, 46, 38, 39]
+  const symbol = makeSymbol(path, 90, 60)
+  symbol.primitives = [
+    {
+      id: `${groupId.toLowerCase()}-energized-triangle`,
+      type: 'polyline',
+      points: trianglePoints,
+      closed: true,
+      stroke: {
+        width: 1.5,
+        color: '#111827',
+        dash: 'solid',
+        lineCap: 'round',
+        lineJoin: 'round',
+        fill: '#111827',
+        fillOpacity: 1,
+      },
+    },
+  ]
 
   return {
     id: `contact-${groupId.toLowerCase()}`,
@@ -363,7 +388,7 @@ export function createBoeingWdmContactGroupRepresentation(
     label: `Contacto ${groupId} (${energizedLabel}/${commonLabel}/${restLabel})`,
     side,
     mechanicalAnchor: getBoeingWdmContactGroupMechanicalAnchor(side),
-    symbol: makeSymbol(path, 90, 60),
+    symbol,
     ports: [
       makePort(restLabel, restLabel, portX, 14),
       makePort(commonLabel, commonLabel, portX, 30),

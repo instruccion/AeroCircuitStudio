@@ -313,12 +313,37 @@ describe('Biblioteca de relés aeronáuticos y componentes compuestos (Fase 2.1)
       side: 'left',
       pinLabels: { rest: 'B3', common: 'B2', energized: 'B1' },
     })
+    expect(leftGroup.symbol.width).toBe(90)
+    expect(leftGroup.symbol.height).toBe(60)
     expect(leftGroup.mechanicalAnchor).toEqual(getBoeingWdmContactGroupMechanicalAnchor('left'))
     expect(leftGroup.ports.map((p) => ({ id: p.id, x: p.x, y: p.y }))).toEqual([
       { id: 'B3', x: 0, y: 14 },
       { id: 'B2', x: 0, y: 30 },
       { id: 'B1', x: 0, y: 46 },
     ])
+    expect(
+      leftGroup.ports.some(
+        (p) => p.x === leftGroup.mechanicalAnchor.x && p.y === leftGroup.mechanicalAnchor.y,
+      ),
+    ).toBe(false)
+
+    expect(rightGroup.symbol.primitives).toHaveLength(1)
+    expect(rightGroup.symbol.primitives[0].points).toEqual([34, 46, 42, 46, 38, 39])
+    expect(rightGroup.symbol.primitives[0].stroke?.fill).toBe('#111827')
+    expect(rightGroup.symbol.primitives[0].stroke?.fillOpacity).toBe(1)
+
+    expect(leftGroup.symbol.primitives).toHaveLength(1)
+    expect(leftGroup.symbol.primitives[0].points).toEqual([48, 46, 56, 46, 52, 39])
+    expect(leftGroup.symbol.primitives[0].stroke?.fill).toBe('#111827')
+
+    const leftModel = createParametricWdmRelayModel({
+      id: 'boeing.wdm.relay.left-side',
+      code: 'WDM-LEFT',
+      name: 'Relé WDM izquierda',
+      contactGroupCount: 2,
+      contactSide: 'left',
+    })
+    expect(leftModel.representations[1].ports.every((p) => p.x === 0)).toBe(true)
 
     expect(() =>
       assertValidCatalog({
