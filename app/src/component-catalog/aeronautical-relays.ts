@@ -324,6 +324,54 @@ function contactGroupName(index: number): string {
   return index < 26 ? String.fromCharCode(65 + index) : `G${index + 1}`
 }
 
+export interface BoeingWdmContactGroupOptions {
+  groupId?: string
+  side?: 'left' | 'right'
+  pinLabels?: {
+    rest?: string
+    common?: string
+    energized?: string
+  }
+}
+
+export interface BoeingWdmContactGroupTemplate extends CompositeRepresentationTemplate {
+  mechanicalAnchor: { x: number; y: number }
+  side: 'left' | 'right'
+}
+
+export function getBoeingWdmContactGroupMechanicalAnchor(side: 'left' | 'right' = 'right'): { x: number; y: number } {
+  return side === 'left' ? { x: 59, y: 22 } : { x: 31, y: 22 }
+}
+
+export function createBoeingWdmContactGroupRepresentation(
+  options?: BoeingWdmContactGroupOptions,
+): BoeingWdmContactGroupTemplate {
+  const groupId = options?.groupId ?? 'A'
+  const side = options?.side ?? 'right'
+  const restLabel = options?.pinLabels?.rest ?? `${groupId}3`
+  const commonLabel = options?.pinLabels?.common ?? `${groupId}2`
+  const energizedLabel = options?.pinLabels?.energized ?? `${groupId}1`
+  const portX = side === 'left' ? 0 : 90
+  const path =
+    side === 'left'
+      ? 'M 0 14 H 48 M 56 14 A 4 4 0 1 0 48 14 A 4 4 0 1 0 56 14 M 0 30 H 64 M 72 30 A 4 4 0 1 0 64 30 A 4 4 0 1 0 72 30 M 65 27 L 52 18 M 0 46 H 48 M 56 46 L 48 42 L 48 50 Z'
+      : 'M 42 14 H 90 M 42 14 A 4 4 0 1 0 34 14 A 4 4 0 1 0 42 14 M 26 30 H 90 M 26 30 A 4 4 0 1 0 18 30 A 4 4 0 1 0 26 30 M 25 27 L 38 18 M 42 46 H 90 M 34 46 L 42 42 L 42 50 Z'
+
+  return {
+    id: `contact-${groupId.toLowerCase()}`,
+    role: 'contact',
+    label: `Contacto ${groupId} (${energizedLabel}/${commonLabel}/${restLabel})`,
+    side,
+    mechanicalAnchor: getBoeingWdmContactGroupMechanicalAnchor(side),
+    symbol: makeSymbol(path, 90, 60),
+    ports: [
+      makePort(restLabel, restLabel, portX, 14),
+      makePort(commonLabel, commonLabel, portX, 30),
+      makePort(energizedLabel, energizedLabel, portX, 46),
+    ],
+  }
+}
+
 export function createParametricWdmRelayModel(params: {
   id: string
   code: string
@@ -331,6 +379,7 @@ export function createParametricWdmRelayModel(params: {
   contactGroupCount: number
   coilTopLabel?: string
   coilBottomLabel?: string
+  contactSide?: 'left' | 'right'
   validationStatus?: 'unvalidated'
 }): AeronauticalRelayModel {
   const safeCount = Number.isFinite(params.contactGroupCount) ? params.contactGroupCount : 1
@@ -346,13 +395,11 @@ export function createParametricWdmRelayModel(params: {
     const terminals = [`${group}1`, `${group}2`, `${group}3`] as const
     contactGroups.push({ id: group, label: `Grupo ${group}`, terminals })
     contactReps.push(
-      spdtContactRepresentation(
-        `contact-${group.toLowerCase()}`,
-        `Contacto ${group} (${terminals.join('/')})`,
-        terminals[0],
-        terminals[1],
-        terminals[2],
-      ),
+      createBoeingWdmContactGroupRepresentation({
+        groupId: group,
+        side: params.contactSide ?? 'right',
+        pinLabels: { energized: terminals[0], common: terminals[1], rest: terminals[2] },
+      }),
     )
   }
   const representations = [coilRep, ...contactReps]
