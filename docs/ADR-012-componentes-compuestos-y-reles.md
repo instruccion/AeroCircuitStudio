@@ -21,5 +21,5 @@
 4. **Bobina simple y bobina doble:**
    - Bobina simple: terminales `X1`, `X2`.
    - Bobina doble: estructura de datos con terminales `X1`, `X2` e `Y1`, `Y2`, relación funcional entre bobinas marcada como `unknown` y estado `unvalidated`, sin inventar representación gráfica ni parámetros eléctricos.
-4. **Compatibilidad:**
+5. **Compatibilidad:**
    - Los campos `deviceInstanceId`, `symbolUseId`, `representationRole` y `representationId` son opcionales en `ComponentInstance` y `parseProjectJson`, conservando compatibilidad total con proyectos anteriores.

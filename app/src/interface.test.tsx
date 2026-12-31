@@ -325,9 +325,8 @@ describe('AeroCircuit Studio — Interfaz Profesional Visio-Style', () => {
     const navBtn = Array.from(document.querySelectorAll('.inspector-accordion button')).find((b) =>
       b.textContent?.includes('Hoja 3'),
     )
-    if (navBtn) {
-      fireEvent.click(navBtn)
-      expect(screen.getByText(/Hoja: 3 de 3/)).toBeTruthy()
-    }
+    expect(navBtn).toBeTruthy()
+    fireEvent.click(navBtn!)
+    expect(screen.getByText(/Hoja: 3 de 3/)).toBeTruthy()
   })
 })

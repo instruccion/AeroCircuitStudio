@@ -256,7 +256,7 @@ describe('Biblioteca de relés aeronáuticos y componentes compuestos (Fase 2.1)
       code: 'WDM-27G',
       name: 'Relé WDM 27 grupos',
       contactGroupCount: 27,
-      validationStatus: 'pending',
+      validationStatus: 'unvalidated',
     })
     expect(over26.contactGroups).toHaveLength(27)
     expect(over26.contactGroups[26].id).toBe('G27')
