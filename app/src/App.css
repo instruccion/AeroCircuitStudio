@@ -261,6 +261,22 @@ button, input, select {
   flex: 1;
 }
 
+.ribbon-info-group .ribbon-group-content {
+  max-width: 310px;
+  padding: 5px 10px;
+  color: #475569;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.ribbon-info-group .ribbon-group-content span {
+  max-width: 290px;
+}
+
+.ribbon-info-group .ribbon-group-content strong {
+  color: #173b48;
+}
+
 .ribbon-group-title {
   text-align: center;
   font-size: 10px;
@@ -501,7 +517,29 @@ button, input, select {
   font-weight: 600;
 }
 
-/* ATA TREE VIEW */
+/* CAD LIBRARY TREE */
+.cad-library-error{margin:6px 8px;padding:7px;border:1px solid #e8c5c2;border-radius:4px;background:#fff8f7;color:#9a3f36;font-size:10px;line-height:1.4}
+.cad-library-shortcuts{display:grid;gap:3px;padding:6px 8px;border-bottom:1px solid #edf1f2}
+.cad-library-shortcuts button,.cad-library-select,.cad-library-category-select{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;border:1px solid transparent;border-radius:3px;background:#fff;color:#425c68;text-align:left;font-size:10px;cursor:pointer}
+.cad-library-shortcuts button{padding:6px 7px}
+.cad-library-shortcuts button:hover,.cad-library-shortcuts button[aria-pressed=true],.cad-library-select:hover,.cad-library-select[aria-pressed=true],.cad-library-category-select:hover,.cad-library-category-select[aria-pressed=true]{border-color:#b9d9d8;background:#e8f4f3;color:#08777d}
+.cad-library-shortcuts button[aria-pressed=true],.cad-library-select[aria-pressed=true],.cad-library-category-select[aria-pressed=true]{font-weight:700}
+.cad-library-shortcuts small,.cad-library-select small,.cad-library-category-select small{flex:none;color:#82949d;font:9px Consolas}
+.cad-library-tree{flex:1;min-height:90px;overflow:auto;padding:4px 6px}
+.cad-library-tree-item{margin-bottom:2px}
+.cad-library-tree-header,.cad-library-category-row{display:flex;align-items:center;gap:2px;min-width:0;border-radius:3px}
+.cad-library-tree-header.selected{background:#e8f4f3}
+.cad-library-toggle,.cad-library-toggle-spacer{display:grid;place-items:center;flex:none;width:19px;height:24px}
+.cad-library-toggle{padding:0;border:0;background:transparent;color:#71858f;font-size:11px;cursor:pointer}
+.cad-library-select,.cad-library-category-select{min-width:0;padding:5px 6px}
+.cad-library-select span,.cad-library-category-select span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cad-library-category-list{display:grid;gap:2px;padding:2px 0 3px}
+.cad-library-category-children{display:grid;gap:2px}
+.cad-library-empty-tree{margin:3px 7px;color:#87969d;font-size:9px}
+.cad-library-empty-results{grid-column:1/-1;display:grid;align-content:start;gap:8px;padding:12px 8px;color:#71858f;font-size:10px;line-height:1.4}
+.cad-library-empty-results button{width:max-content;padding:5px 7px;border:1px solid #c9d9dd;border-radius:3px;background:#fff;color:#08777d;font-size:10px;cursor:pointer}
+
+/* Legacy ATA tree styles are retained for document metadata views only. */
 .ata-tree-container {
   flex: 1;
   min-height: 120px;
@@ -612,7 +650,7 @@ button, input, select {
   cursor: grab;
   background: #ffffff;
   transition: all 0.15s;
-  height: 60px;
+  min-height: 72px;
 }
 
 .symbol-grid-card:hover {
@@ -638,6 +676,7 @@ button, input, select {
   width: 100%;
   padding: 0 2px;
 }
+.symbol-grid-card small{margin-top:3px;color:#7d8c94;font-size:8px}
 
 /* 5. CENTER CANVAS AREA */
 .center-canvas-area {
@@ -786,6 +825,12 @@ button, input, select {
   position: absolute;
   top: 0;
   left: 0;
+  width: max-content;
+  height: max-content;
+}
+
+.joint-paper-mount {
+  position: relative;
 }
 
 /* BOTTOM LOGS & VALIDATION PANEL */
@@ -1089,3 +1134,61 @@ button, input, select {
   .main-workspace { display: block !important; }
   @page { margin: 8mm; }
 }
+
+.interaction-ribbon {
+  min-height: 116px;
+  align-items: stretch;
+  gap: 12px;
+  background: #f8fafc;
+}
+
+.interaction-safety-note {
+  flex-basis: 100%;
+  padding: 6px 10px;
+  color: #7c4a03;
+  background: #fff7e6;
+  border: 1px solid #f1d39b;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.interaction-controls .ribbon-group-content {
+  align-items: center;
+  gap: 8px;
+}
+
+.interaction-state-card,
+.interaction-event-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 180px;
+  padding: 6px 9px;
+  color: #334155;
+  font-size: 11px;
+  background: #fff;
+  border: 1px solid #dbe3ea;
+  border-radius: 3px;
+}
+
+.interaction-state-card strong { color: #173b48; }
+.interaction-empty { max-width: 300px; padding: 8px; color: #64748b; font-size: 11px; }
+.interaction-event-summary { max-width: 420px; min-width: 220px; }
+.interaction-event-summary ol { max-height: 58px; margin: 2px 0 0; padding-left: 18px; overflow: auto; }
+.interaction-event-summary li { margin-bottom: 2px; }
+.interaction-ribbon button:disabled { cursor: not-allowed; opacity: .5; }
+
+.wire-animation-options { display: grid; grid-template-columns: auto auto; align-items: center; gap: 4px 8px; padding: 5px 7px; border: 1px solid #dbe3ea; border-radius: 3px; background: #fff; color: #475569; font-size: 10px; }
+.wire-animation-options label { display: flex; align-items: center; gap: 4px; }
+.wire-animation-options input[type="range"] { width: 68px; }
+.wire-animation-options input[type="color"] { width: 24px; height: 18px; padding: 0; border: 0; }
+.wire-animation-options select { max-width: 120px; font-size: 10px; }
+.wire-animation-options small { grid-column: 1 / -1; max-width: 240px; color: #7c4a03; }
+.series-insertion-preview { display: flex; align-items: center; gap: 14px; padding: 8px 14px; background: #eff6ff; border-top: 1px solid #bfdbfe; border-bottom: 1px solid #bfdbfe; color: #173b48; font-size: 11px; }
+.series-insertion-preview p { margin: 3px 0 0; color: #475569; }
+.series-insertion-preview svg { width: 90px; height: 52px; background: #fff; border: 1px solid #dbe3ea; }
+.series-insertion-preview .series-insertion-ports { display: flex; flex-direction: column; gap: 4px; margin-left: auto; }
+.series-insertion-preview button { padding: 6px 10px; border: 1px solid #0e7490; border-radius: 3px; background: #0e7490; color: #fff; cursor: pointer; }
+.series-insertion-preview button:last-child { background: #fff; color: #334155; border-color: #cbd5e1; }
+.series-insertion-preview button:disabled { opacity: .5; cursor: not-allowed; }

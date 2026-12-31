@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { dia, shapes } from '@joint/core'
 import {
   deriveNetworks,
   createBlankProject,
-  filterSymbolDefinitions,
   isPortCompatible,
   parseProjectJson,
   reflectPortLayout,
@@ -17,11 +16,21 @@ import {
 } from './domain'
 import { SnapshotHistory } from './history'
 import ComponentStudio from './ComponentStudio'
-import { CATALOG_UPDATED_EVENT, DEFAULT_CATALOG, localComponentRepository } from './component-catalog/catalog'
-import type { ComponentCatalog } from './component-catalog/types'
+import { assertValidCatalog, CATALOG_UPDATED_EVENT, DEFAULT_CATALOG, localComponentRepository } from './component-catalog/catalog'
+import { DEFAULT_LIBRARY_REGISTRY, LIBRARY_REGISTRY_STORAGE_KEY, LIBRARY_REGISTRY_UPDATED_EVENT, localLibraryRepository } from './component-catalog/libraries'
+import { AERONAUTICAL_RELAY_MODELS, BOEING_WDM_RELAY_MODELS } from './component-catalog/aeronautical-relays'
+import type { LibraryCategory, LibraryRegistry } from './component-catalog/libraries'
+import type { ComponentCatalog, ComponentPort } from './component-catalog/types'
 import { catalogRecordToSymbols } from './component-catalog/cad-adapter'
-import { connectionFromLink, createComponentCell } from './cad-operations'
+import { connectionFromLink, createComponentAtAnchor, createComponentCell } from './cad-operations'
 import { DEMO_PROJECT_CONFIG } from './defaultProject'
+import { selectionAfterClick } from './selection'
+import { InteractionRibbon } from './interaction/InteractionRibbon'
+import { applyInteractionAction, createRuntimeComponentState } from './interaction/engine'
+import { renderInteractionOverlay } from './interaction/visual'
+import type { InteractionAction, InteractionEvent, RuntimeComponentState } from './interaction/contracts'
+import { renderWireAnimation, type WireVisualState } from './connectivity/visual-animation'
+import { applySeriesInsertion, isSimpleLineCandidate, planSeriesInsertion } from './connectivity/series-insertion'
 import './App.css'
 
 const GRID = 20
@@ -45,6 +54,10 @@ function readComponentInstances(graph: dia.Graph): ComponentInstance[] {
       mirrorY?: unknown
       tag?: unknown
       propertyOverrides?: unknown
+      deviceInstanceId?: unknown
+      symbolUseId?: unknown
+      representationRole?: unknown
+      representationId?: unknown
     } | undefined
     if (typeof data?.definitionId !== 'string') return []
     const position = cell.position()
@@ -71,13 +84,17 @@ function readComponentInstances(graph: dia.Graph): ComponentInstance[] {
         propertyOverrides: (data.propertyOverrides && typeof data.propertyOverrides === 'object'
           ? data.propertyOverrides
           : {}) as ComponentInstance['propertyOverrides'],
+        deviceInstanceId:
+          typeof data.deviceInstanceId === 'string' ? data.deviceInstanceId : undefined,
+        symbolUseId:
+          typeof data.symbolUseId === 'string' ? data.symbolUseId : undefined,
+        representationRole:
+          typeof data.representationRole === 'string' ? data.representationRole : undefined,
+        representationId:
+          typeof data.representationId === 'string' ? data.representationId : undefined,
       },
     ]
   })
-}
-
-function makeComponent(definition: SymbolDefinition, x: number, y: number, tag?: string) {
-  return createComponentCell(definition, x, y, tag, newId('component'))
 }
 
 function makeJunction(x: number, y: number) {
@@ -112,6 +129,25 @@ function makeJunction(x: number, y: number) {
   return cell
 }
 
+function loadLibraryState(): { registry: LibraryRegistry; error: string | null } {
+  try {
+    return { registry: localLibraryRepository.load(), error: null }
+  } catch (error) {
+    return { registry: structuredClone(DEFAULT_LIBRARY_REGISTRY), error: error instanceof Error ? error.message : 'No se pudo leer la biblioteca local.' }
+  }
+}
+
+interface PendingSeriesInsertion {
+  definition: SymbolDefinition
+  instanceId: string
+  wireId: string
+  secondWireId: string
+  position: { x: number; y: number }
+  angle: number
+  portPairs: Array<[string, string]>
+  selectedPortPair: string
+}
+
 export default function App() {
   const [screen, setScreen] = useState<'editor' | 'components'>('editor')
   const [catalog, setCatalog] = useState<ComponentCatalog>(() => {
@@ -121,6 +157,7 @@ export default function App() {
       return structuredClone(DEFAULT_CATALOG)
     }
   })
+  const [libraryState, setLibraryState] = useState(loadLibraryState)
 
   // Canvas & JointJS refs
   const canvasRef = useRef<HTMLDivElement>(null)
@@ -135,10 +172,16 @@ export default function App() {
   const sheetHistoriesRef = useRef<Record<string, SnapshotHistory<string>>>({})
   const activeSheetRef = useRef(DEMO_PROJECT_CONFIG.activeSheetId)
   const restoreRef = useRef(false)
+  const suppressHistoryRef = useRef(false)
+  const recordHistoryRef = useRef<() => void>(() => undefined)
   const snapRef = useRef(true)
   const translationRef = useRef({ x: 0, y: 0 })
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const librarySearchInputRef = useRef<HTMLInputElement>(null)
+  const focusLibrarySearchAfterOpenRef = useRef(false)
   const clipboardRef = useRef<{ cells: dia.Cell.JSON[]; connections: WireConnection[] } | null>(null)
+  const designLockedRef = useRef(false)
+  const interactionModeRef = useRef(false)
 
   // Project state
   const [title, setTitle] = useState(DEMO_PROJECT_CONFIG.title)
@@ -150,18 +193,27 @@ export default function App() {
 
   // UI Panels and Navigation state
   const [activeRibbonTab, setActiveRibbonTab] = useState('Inicio')
+  const [runtimeStates, setRuntimeStates] = useState<Record<string, RuntimeComponentState>>({})
+  const [interactionEvents, setInteractionEvents] = useState<InteractionEvent[]>([])
   const [leftTab, setLeftTab] = useState<'Biblioteca' | 'Navegador' | 'Proyecto'>('Biblioteca')
-  const [libraryViewMode, setLibraryViewMode] = useState<'ata' | 'category'>('ata')
+  const [selectedLibraryId, setSelectedLibraryId] = useState<'all' | 'unclassified' | string>('all')
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null)
+  const [expandedLibraryIds, setExpandedLibraryIds] = useState<Set<string>>(() => new Set(['library-electrical']))
+  const [expandedCategoryIds, setExpandedCategoryIds] = useState<Set<string>>(() => new Set())
   const [activeInspectorTab, setActiveInspectorTab] = useState<'Propiedades' | 'Información'>('Propiedades')
   const [bottomDockTab, setBottomDockTab] = useState<'mensajes' | 'validacion' | 'referencias'>('mensajes')
+
+  useEffect(() => {
+    if (leftTab === 'Biblioteca' && focusLibrarySearchAfterOpenRef.current) {
+      focusLibrarySearchAfterOpenRef.current = false
+      librarySearchInputRef.current?.focus()
+    }
+  }, [leftTab])
 
   // Search & Filtering
   const [query, setQuery] = useState('')
   const [projectSearchQuery, setProjectSearchQuery] = useState('')
-  const [category, setCategory] = useState('Todas')
   const [drawingLevel, setDrawingLevel] = useState<SymbolLevel>(3)
-  const [ataFilter, setAtaFilter] = useState('24')
-  const [expandedAtas, setExpandedAtas] = useState<Record<string, boolean>>({ '24': true })
 
   // Editor tools & selection
   const [activeTool, setActiveTool] = useState<'select' | 'select-area' | 'symbol' | 'wire' | 'text'>('select')
@@ -175,12 +227,50 @@ export default function App() {
   const [historyAvailability, setHistoryAvailability] = useState({ undo: false, redo: false })
   const [clipboardAvailable, setClipboardAvailable] = useState(false)
   const [renderGraph, setRenderGraph] = useState<dia.Graph | null>(null)
+  const [wireAnimationEnabled, setWireAnimationEnabled] = useState(false)
+  const [wireAnimationColor, setWireAnimationColor] = useState('#0284c7')
+  const [wireAnimationSpeed, setWireAnimationSpeed] = useState(1.4)
+  const [wireAnimationDirection, setWireAnimationDirection] = useState<'forward' | 'reverse'>('forward')
+  const [wireVisualState, setWireVisualState] = useState<WireVisualState>('active')
+  const [pendingSeriesInsertion, setPendingSeriesInsertion] = useState<PendingSeriesInsertion | null>(null)
+
+  useEffect(() => {
+    interactionModeRef.current = activeRibbonTab === 'Interacción'
+    designLockedRef.current = ['Interacción', 'Simulación', 'Troubleshooting'].includes(activeRibbonTab)
+    if (designLockedRef.current) setPendingSeriesInsertion(null)
+  }, [activeRibbonTab])
+
+  useEffect(() => {
+    const paper = paperRef.current
+    const graph = graphRef.current
+    if (!paper || !graph) return
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    const designView = !['Interacción', 'Simulación', 'Troubleshooting'].includes(activeRibbonTab)
+    for (const link of graph.getLinks()) {
+      const view = paper.findViewByModel(link) as dia.LinkView | undefined
+      if (!view) continue
+      if (wireAnimationEnabled && designView) renderWireAnimation(view, { color: wireAnimationColor, speedSeconds: wireAnimationSpeed, direction: wireAnimationDirection, state: wireVisualState, reducedMotion })
+      else renderWireAnimation(view, { color: wireAnimationColor, speedSeconds: wireAnimationSpeed, direction: wireAnimationDirection, state: 'inactive', reducedMotion })
+    }
+  }, [revision, wireAnimationEnabled, wireAnimationColor, wireAnimationSpeed, wireAnimationDirection, wireVisualState, renderGraph, activeRibbonTab])
 
   // Load catalog updates
   useEffect(() => {
-    const refresh = () => {
+    const refresh = (event?: Event) => {
+      const detail = event instanceof CustomEvent ? event.detail : null
+      if (detail) {
+        try {
+          assertValidCatalog(detail)
+          setCatalog(detail)
+          return
+        } catch {
+          // Invalid catalog snapshots are ignored; the last valid local catalog remains active.
+        }
+      }
       try {
-        setCatalog(localComponentRepository.load())
+        const next = localComponentRepository.load()
+        assertValidCatalog(next)
+        setCatalog(next)
       } catch {
         setStatus('No se pudo leer el catálogo local')
       }
@@ -189,14 +279,38 @@ export default function App() {
     return () => window.removeEventListener(CATALOG_UPDATED_EVENT, refresh)
   }, [])
 
+  // La biblioteca CAD lee el mismo registro persistente que ComponentStudio.
+  useEffect(() => {
+    const refresh = () => {
+      const next = loadLibraryState()
+      setLibraryState(next)
+      if (next.error) setStatus('No se pudo leer el registro de bibliotecas')
+    }
+    const refreshStorage = (event: StorageEvent) => {
+      if (event.key === LIBRARY_REGISTRY_STORAGE_KEY) refresh()
+    }
+    window.addEventListener(LIBRARY_REGISTRY_UPDATED_EVENT, refresh)
+    window.addEventListener('storage', refreshStorage)
+    return () => {
+      window.removeEventListener(LIBRARY_REGISTRY_UPDATED_EVENT, refresh)
+      window.removeEventListener('storage', refreshStorage)
+    }
+  }, [])
+
   // Initialize JointJS Paper and Graph
   useEffect(() => {
     if (!canvasRef.current || typeof window === 'undefined' || !canvasRef.current.ownerDocument) return
     let paper: dia.Paper | null = null
+    const paperHost = canvasRef.current
+    const paperMount = paperHost.ownerDocument.createElement('div')
+    paperMount.className = 'joint-paper-mount'
+    paperHost.appendChild(paperMount)
     const graph = new dia.Graph({}, { cellNamespace: shapes })
     try {
       paper = new dia.Paper({
-        el: canvasRef.current,
+        // JointJS removes its own `el` during cleanup. Keep that node separate
+        // from the React-owned host so StrictMode remounts do not detach the canvas.
+        el: paperMount,
         model: graph,
         width: 2200,
         height: 1400,
@@ -210,6 +324,7 @@ export default function App() {
         defaultConnector: { name: 'normal' },
         linkPinning: false,
         validateConnection: (sourceView, sourceMagnet, targetView, targetMagnet) => {
+          if (designLockedRef.current) return false
           if (!sourceMagnet || !targetMagnet || sourceView === targetView) return false
           const sourceId = sourceMagnet.getAttribute('port')
           const targetId = targetMagnet.getAttribute('port')
@@ -227,11 +342,12 @@ export default function App() {
           const targetPort = targetData?.ports?.find((port) => port.id === targetMagnet.getAttribute('port'))
           return Boolean(sourcePort && targetPort && isPortCompatible(sourcePort, targetPort))
         },
-        interactive: { linkMove: true, labelMove: false },
+        interactive: (_cellView, _eventName) => !designLockedRef.current,
       })
     } catch {
       // In virtual test environments (jsdom) where SVG DOM methods aren't fully implemented
       paper = null
+      paperMount.remove()
     }
 
     graphRef.current = graph
@@ -255,7 +371,7 @@ export default function App() {
     }
 
     const recordHistory = () => {
-      if (restoreRef.current) return
+      if (restoreRef.current || suppressHistoryRef.current) return
       componentsRef.current = readComponentInstances(graph)
       setComponentInstances(componentsRef.current)
       const snapshot = JSON.stringify({
@@ -272,6 +388,7 @@ export default function App() {
         setRevision((value) => value + 1)
       }
     }
+    recordHistoryRef.current = recordHistory
 
     historyRef.current = sheetHistoriesRef.current[DEMO_PROJECT_CONFIG.activeSheetId]
 
@@ -280,27 +397,16 @@ export default function App() {
     if (paper) {
       paper.on('element:pointerclick', (view, evt) => {
         const id = String(view.model.id)
-        setSelected((current) =>
-          evt.ctrlKey || evt.metaKey
-            ? current.includes(id)
-              ? current.filter((item) => item !== id)
-              : [...current, id]
-            : [id]
-        )
+        setSelected((current) => selectionAfterClick(current, id, { toggle: evt.ctrlKey || evt.metaKey, additive: evt.shiftKey }))
       })
 
       paper.on('link:pointerclick', (view, evt) => {
         const id = String(view.model.id)
-        setSelected((current) =>
-          evt.ctrlKey || evt.metaKey
-            ? current.includes(id)
-              ? current.filter((item) => item !== id)
-              : [...current, id]
-            : [id]
-        )
+        setSelected((current) => selectionAfterClick(current, id, { toggle: evt.ctrlKey || evt.metaKey, additive: evt.shiftKey }))
       })
 
       paper.on('element:pointerup', (view) => {
+        if (designLockedRef.current) return
         if (!snapRef.current) return
         const point = view.model.position()
         view.model.position(snap(point.x), snap(point.y))
@@ -310,6 +416,11 @@ export default function App() {
 
       paper.on('link:connect', (linkView) => {
         const link = linkView.model as dia.Link
+        if (designLockedRef.current) {
+          link.remove()
+          setStatus('Conexiones bloqueadas durante Interacción')
+          return
+        }
         const connection = connectionFromLink(graph, link)
         if (!connection) {
           link.remove()
@@ -327,18 +438,18 @@ export default function App() {
     }
 
     const resize = () => {
-      if (paper && canvasRef.current) {
+      if (paper && paperHost.isConnected) {
         paper.setDimensions(
-          Math.max(canvasRef.current.clientWidth ?? 1200, 1200),
-          Math.max(canvasRef.current.clientHeight ?? 800, 800)
+          Math.max(paperHost.clientWidth || 2200, 1200),
+          Math.max(paperHost.clientHeight || 1400, 800)
         )
       }
     }
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null
-    if (observer && canvasRef.current) observer.observe(canvasRef.current)
+    if (observer && paperHost.isConnected) observer.observe(paperHost)
 
     // Pan behavior with middle click or space/shift
-    const paperElement = canvasRef.current
+    const paperElement = paperHost
     let panStart: { x: number; y: number; tx: number; ty: number; pointerId: number } | null = null
     const onPointerDown = (event: PointerEvent) => {
       const blank =
@@ -382,6 +493,9 @@ export default function App() {
         paperElement.removeEventListener('pointerup', onPointerUp)
       }
       if (paper) paper.remove()
+      else paperMount.remove()
+      if (paperRef.current === paper) paperRef.current = null
+      if (graphRef.current === graph) graphRef.current = null
       graph.off()
     }
   }, [])
@@ -389,6 +503,31 @@ export default function App() {
   useEffect(() => {
     paperRef.current?.setGrid(showGrid ? { name: 'mesh', args: { color: '#e2e8f0', thickness: 1 } } : false)
   }, [showGrid])
+
+  useEffect(() => {
+    if (activeRibbonTab !== 'Interacción') return
+    setRuntimeStates((current) => {
+      let changed = false
+      const next = { ...current }
+      for (const cell of graphRef.current?.getElements() ?? []) {
+        const id = String(cell.id)
+        if (next[id]) continue
+        const componentData = cell.get('componentData') as { definitionId?: string; behaviorModelRef?: string | null } | undefined
+        const state = componentData?.definitionId ? createRuntimeComponentState(id, componentData.definitionId, componentData.behaviorModelRef) : null
+        if (state) { next[id] = state; changed = true }
+      }
+      return changed ? next : current
+    })
+  }, [activeRibbonTab, activeSheet, revision])
+
+  useEffect(() => {
+    const paper = paperRef.current
+    if (!paper || !renderGraph) return
+    for (const cell of renderGraph.getElements()) {
+      const view = paper.findViewByModel(cell)
+      if (view) renderInteractionOverlay(view as dia.ElementView, activeRibbonTab === 'Interacción' ? runtimeStates[String(cell.id)] : undefined)
+    }
+  }, [activeRibbonTab, renderGraph, revision, runtimeStates])
 
   useEffect(() => {
     snapRef.current = snapEnabled
@@ -431,6 +570,7 @@ export default function App() {
   }, [activeSheet])
 
   const cells = renderGraph?.getCells() ?? []
+  const isDesignLocked = ['Interacción', 'Simulación', 'Troubleshooting'].includes(activeRibbonTab)
   const _networks = deriveNetworks(connections)
   void _networks
   void historyAvailability
@@ -446,57 +586,172 @@ export default function App() {
         definitionId?: string
         symbolLevel?: 1 | 2 | 3
         definitionVersion?: string
+        behaviorModelRef?: string | null
         ports?: PortDefinition[]
         category?: string
         ata?: string[]
       }
     | undefined
+  const selectedRuntimeState = selectedCell ? runtimeStates[String(selectedCell.id)] : undefined
 
-  // Convertir las revisiones de la biblioteca maestra a stencils CAD.
-  const catalogSymbols: SymbolDefinition[] = catalog.components.flatMap(catalogRecordToSymbols)
+  // Convertir las revisiones de la biblioteca maestra a stencils CAD + relés aeronáuticos (Fase 2.1).
+  const allRelayModels = [...AERONAUTICAL_RELAY_MODELS, ...BOEING_WDM_RELAY_MODELS]
+  const catalogIds = new Set(catalog.components.map((record) => record.id))
+  const relayRecords = allRelayModels.map((model) => model.record).filter((record) => !catalogIds.has(record.id))
+  const catalogSymbols: SymbolDefinition[] = [...catalog.components, ...relayRecords].flatMap(catalogRecordToSymbols)
 
   // El panel CAD consume únicamente variantes de revisiones del catálogo maestro.
   const allSymbols = catalogSymbols
 
-  const categories = ['Todas', ...new Set(allSymbols.map((item) => item.subcategory))]
-  const ataCodes = [...new Set(allSymbols.flatMap((item) => item.ata ?? []))].sort()
-  const ataTreeData = ataCodes.map((code) => ({
-    code,
-    name: ({ '22': 'Vuelo automático', '24': 'Energía eléctrica', '29': 'Energía hidráulica', '33': 'Luces', '34': 'Navegación' } as Record<string, string>)[code] ?? 'Capítulo ATA',
-    levels: ([1, 2, 3] as const).map((level) => ({
-      level,
-      name: `Nivel ${level}`,
-      count: allSymbols.filter((symbol) => symbol.level === level && symbol.ata?.includes(code)).length,
-    })),
-  }))
-  const filtered = filterSymbolDefinitions(allSymbols, {
-    level: drawingLevel,
-    ata: ataFilter,
-    category,
-    query,
-  })
+  const libraryRegistry = libraryState.registry
+  const activeLibraries = libraryRegistry.libraries.filter((library) => library.status === 'active').sort((a, b) => a.order - b.order)
+  const knownMasterIds = new Set([...catalog.components, ...relayRecords].map((record) => record.id))
+  const relaysCategory = libraryRegistry.categories.find((category) => category.libraryId === 'library-electrical' && category.name === 'Relés')
+  const relayMemberships = relaysCategory
+    ? allRelayModels
+      .filter((model) => !libraryRegistry.memberships.some((m) => m.symbolDefinitionId === model.id && m.categoryId === relaysCategory.id))
+      .map((model) => ({ libraryId: 'library-electrical', categoryId: relaysCategory.id, symbolDefinitionId: model.id }))
+    : []
+  const memberships = [...libraryRegistry.memberships, ...relayMemberships].filter((membership) => knownMasterIds.has(membership.symbolDefinitionId))
+  const membershipsByCategory = (categoryId: string) => memberships.filter((membership) => membership.categoryId === categoryId)
+  const membershipsByLibrary = (libraryId: string) => memberships.filter((membership) => membership.libraryId === libraryId)
+  const uniqueSymbolCount = (items: typeof memberships) => new Set(items.map((item) => item.symbolDefinitionId)).size
+  const unclassifiedMasterIds = new Set([...knownMasterIds].filter((id) => !memberships.some((membership) => membership.symbolDefinitionId === id)))
+  const countInLibrary = (libraryId: string) => uniqueSymbolCount(membershipsByLibrary(libraryId))
+  const countInCategory = (categoryId: string) => uniqueSymbolCount(membershipsByCategory(categoryId))
+  const selectedCategory = selectedCategoryId ? libraryRegistry.categories.find((item) => item.id === selectedCategoryId) : undefined
+  const selectedLibrary = selectedLibraryId === 'all' || selectedLibraryId === 'unclassified'
+    ? undefined
+    : libraryRegistry.libraries.find((item) => item.id === selectedLibraryId)
+  const selectedCategoryPath = selectedCategory ? (() => {
+    const parts: string[] = []
+    let current: LibraryCategory | undefined = selectedCategory
+    while (current) {
+      parts.unshift(current.name)
+      current = current.parentId ? libraryRegistry.categories.find((item) => item.id === current!.parentId) : undefined
+    }
+    return [selectedLibrary?.name, ...parts].filter(Boolean).join(' / ')
+  })() : null
+  const queryText = query.trim().toLocaleLowerCase('es')
+  const selectedMemberships = queryText || selectedLibraryId === 'all'
+    ? memberships
+    : selectedCategoryId
+      ? membershipsByCategory(selectedCategoryId)
+      : selectedLibraryId === 'unclassified'
+        ? []
+        : membershipsByLibrary(selectedLibraryId)
+  const selectedMasterIds = new Set(selectedMemberships.map((membership) => membership.symbolDefinitionId))
+  const libraryFilteredSymbols = queryText || selectedLibraryId === 'all'
+    ? allSymbols
+    : selectedLibraryId === 'unclassified'
+      ? allSymbols.filter((symbol) => unclassifiedMasterIds.has(symbol.catalogComponentId ?? symbol.id))
+      : allSymbols.filter((symbol) => selectedMasterIds.has(symbol.catalogComponentId ?? symbol.id))
+  const filtered = libraryFilteredSymbols.filter((symbol) => !queryText || `${symbol.name} ${symbol.catalogComponentId ?? ''} ${symbol.id} ${symbol.category} ${symbol.subcategory} ${symbol.domain} ${symbol.level ?? ''}`.toLocaleLowerCase('es').includes(queryText))
+  const librarySelectionLabel = queryText
+    ? `Búsqueda global: ${query.trim()}`
+    : selectedCategoryPath ?? selectedLibrary?.name ?? (selectedLibraryId === 'unclassified' ? 'Sin clasificar' : 'Todos los símbolos')
+
+  function insertCompositeRepresentation(
+    model: (typeof AERONAUTICAL_RELAY_MODELS)[number],
+    representationId: string,
+    deviceInstanceId: string,
+    tag: string,
+    x?: number,
+    y?: number,
+  ) {
+    if (designLockedRef.current) { setStatus('La inserción está bloqueada durante Interacción'); return }
+    const rep = model.representations.find((item) => item.id === representationId)
+    const graph = graphRef.current
+    const paper = paperRef.current
+    if (!rep || !graph || (paper && !paper.el.isConnected)) {
+      setStatus('No se pudo insertar la representación: el lienzo no está disponible')
+      return
+    }
+    const anchor = { x: x ?? 360, y: y ?? 220 }
+    const def: SymbolDefinition = {
+      id: model.id,
+      name: `${model.name} · ${rep.label}`,
+      category: 'Eléctrica',
+      subcategory: 'Relés',
+      domain: 'electrical_power',
+      ports: rep.ports.map((p) => ({
+        id: p.id,
+        label: p.label,
+        domain: p.domain,
+        interfaceId: p.interfaceId,
+        direction: 'inout' as const,
+        side: p.x <= 10 ? ('left' as const) : ('right' as const),
+        offset: p.y / rep.symbol.height,
+        position: { x: p.x, y: p.y },
+        rules: { acceptsDomains: [p.domain] },
+      })),
+      svgPath: rep.symbol.path,
+      properties: {},
+      behaviorModelRef: null,
+      validationStatus: 'unvalidated',
+      level: 3,
+      catalogComponentId: model.id,
+    }
+    const cell = createComponentAtAnchor(def, anchor, { width: paper?.el.clientWidth || 2200, height: paper?.el.clientHeight || 1400 }, tag)
+    const existingData = (cell.get('componentData') ?? {}) as Record<string, unknown>
+    const symbolUseId = `${deviceInstanceId}-${rep.id}-${crypto.randomUUID().slice(0, 6)}`
+    cell.set('componentData', {
+      ...existingData,
+      deviceInstanceId,
+      symbolUseId,
+      representationRole: rep.role,
+      representationId: rep.id,
+    })
+    if (selectedCell) {
+      const selData = (selectedCell.get('componentData') ?? {}) as Record<string, unknown>
+      if (!selData.deviceInstanceId && selData.definitionId === model.id && (!selData.representationRole || selData.representationRole === 'coil')) {
+        selectedCell.set('componentData', {
+          ...selData,
+          deviceInstanceId,
+          symbolUseId: `${deviceInstanceId}-coil-${crypto.randomUUID().slice(0, 6)}`,
+          representationRole: 'coil',
+          representationId: 'coil',
+        })
+      }
+    }
+    graph.addCell(cell)
+    setSelected([String(cell.id)])
+    setStatus(`${rep.label} (${tag}) insertado en lienzo`)
+  }
 
   function addDefinition(definition: SymbolDefinition, x?: number, y?: number) {
+    if (designLockedRef.current) { setStatus('La inserción está bloqueada durante Interacción'); return }
     const paper = paperRef.current
-    const center = paper?.clientToLocalPoint({
-      x:
-        (canvasRef.current?.getBoundingClientRect().left ?? 0) +
-        (canvasRef.current?.clientWidth ?? 800) / 2,
-      y:
-        (canvasRef.current?.getBoundingClientRect().top ?? 0) +
-        (canvasRef.current?.clientHeight ?? 600) / 2,
-    })
+    const graph = graphRef.current
+    const isTestEnvironment = import.meta.env.MODE === 'test'
+    if (!graph || (!paper && !isTestEnvironment) || (paper && !paper.el.isConnected)) {
+      setStatus('No se pudo insertar el símbolo: el lienzo no está disponible')
+      return
+    }
+    const viewport = paper ? canvasRef.current?.parentElement?.getBoundingClientRect() : undefined
+    const center = viewport && paper
+      ? paper.clientToLocalPoint({ x: viewport.left + viewport.width / 2, y: viewport.top + viewport.height / 2 })
+      : null
     const raw = { x: x ?? center?.x ?? 400, y: y ?? center?.y ?? 250 }
-    const position = snapEnabled ? { x: snap(raw.x), y: snap(raw.y) } : raw
+    const anchor = snapEnabled ? { x: snap(raw.x), y: snap(raw.y) } : raw
     const baseId = definition.catalogComponentId ?? definition.id
     const tag = `${baseId.toUpperCase().replaceAll(/[^A-Z0-9]/g, '')}-${
-      cells.filter((cell) => Boolean(cell.get('componentData'))).length + 1
+      graph.getElements().filter((cell) => Boolean(cell.get('componentData'))).length + 1
     }`
-    graphRef.current?.addCell(makeComponent(definition, position.x, position.y, tag))
+    try {
+      const cell = createComponentAtAnchor(definition, anchor, { width: paper?.el.clientWidth || 2200, height: paper?.el.clientHeight || 1400 }, tag)
+      graph.addCell(cell)
+      if (graph.getCell(cell.id) !== cell) throw new Error('La instancia no quedó registrada en el grafo')
+      setSelected([String(cell.id)])
+    } catch (error) {
+      setStatus(`No se pudo insertar el símbolo: ${error instanceof Error ? error.message : 'error del grafo'}`)
+      return
+    }
     setStatus(`${definition.name} insertado en lienzo`)
   }
 
   function addJunction() {
+    if (designLockedRef.current) { setStatus('La edición de topología está bloqueada durante Interacción'); return }
     const graphNow = graphRef.current
     if (!graphNow) return
     const position = { x: 450, y: 250 }
@@ -505,6 +760,7 @@ export default function App() {
   }
 
   const rotateSelected = useCallback(() => {
+    if (designLockedRef.current) { setStatus('La rotación está bloqueada durante Interacción'); return }
     for (const id of selected) {
       const cell = graphRef.current?.getCell(id)
       if (cell?.isElement()) cell.rotate(((Number(cell.get('angle')) || 0) + 90) % 360, true)
@@ -513,6 +769,7 @@ export default function App() {
   }, [selected])
 
   function reflectSelected(axis: 'x' | 'y') {
+    if (designLockedRef.current) { setStatus('La reflexión está bloqueada durante Interacción'); return }
     for (const id of selected) {
       const cell = graphRef.current?.getCell(id)
       if (!cell?.isElement() || !cell.get('componentData')) continue
@@ -560,6 +817,7 @@ export default function App() {
   }
 
   const removeSelected = useCallback(() => {
+    if (designLockedRef.current) { setStatus('La eliminación está bloqueada durante Interacción'); return }
     const graphNow = graphRef.current
     if (graphNow) {
       const wireIds = new Set(
@@ -579,6 +837,7 @@ export default function App() {
 
   const historyStep = useCallback(
     (direction: -1 | 1) => {
+      if (designLockedRef.current) { setStatus('El historial de diseño está bloqueado durante Interacción'); return }
       const snapshot = direction < 0 ? historyRef.current.undo() : historyRef.current.redo()
       if (!snapshot) return
       const state = JSON.parse(snapshot) as {
@@ -607,6 +866,7 @@ export default function App() {
   )
 
   function createNewProject() {
+    if (designLockedRef.current) { setStatus('Cambie a Diseño para editar el proyecto'); return }
     const blank = createBlankProject()
     const sheet = blank.sheets[0]
     if (!sheet || !graphRef.current) return
@@ -636,6 +896,7 @@ export default function App() {
   }
 
   function saveProject(saveAs = false) {
+    if (designLockedRef.current) { setStatus('Cambie a Diseño para guardar el esquema'); return }
     if (!graphRef.current) return
     const requestedName = saveAs ? window.prompt('Nombre del archivo del proyecto', title) : title
     if (requestedName === null) return
@@ -672,6 +933,7 @@ export default function App() {
   }
 
   function exportSvg() {
+    if (designLockedRef.current) { setStatus('Cambie a Diseño para exportar el esquema'); return }
     const svg = canvasRef.current?.querySelector('svg')
     if (!svg) { setStatus('No hay lienzo SVG disponible para exportar'); return }
     const copy = svg.cloneNode(true) as SVGSVGElement
@@ -689,11 +951,13 @@ export default function App() {
   }
 
   function exportPdf() {
+    if (designLockedRef.current) { setStatus('Cambie a Diseño para imprimir el esquema'); return }
     setStatus('Se abrirá la impresión del navegador; seleccione Guardar como PDF.')
     window.print()
   }
 
   async function openProject(file?: File) {
+    if (designLockedRef.current) { setStatus('Cambie a Diseño para abrir un proyecto'); return }
     if (!file) return
     try {
       const project = parseProjectJson(await file.text())
@@ -758,6 +1022,7 @@ export default function App() {
   }
 
   function addSheet() {
+    if (designLockedRef.current) { setStatus('La edición de hojas está bloqueada durante Interacción'); return }
     const usedNumbers = sheets.map((sheet) => Number(/Hoja\s+(\d+)/.exec(sheet.name)?.[1] ?? 0))
     const nextIdx = Math.max(0, ...usedNumbers) + 1
     const newSheet = {
@@ -803,6 +1068,7 @@ export default function App() {
   }
 
   function removeSheet(sheetId: string) {
+    if (designLockedRef.current) { setStatus('La edición de hojas está bloqueada durante Interacción'); return }
     if (sheets.length <= 1) { setStatus('El proyecto debe conservar al menos una hoja'); return }
     const remaining = sheets.filter((sheet) => sheet.id !== sheetId)
     const next = remaining[0]
@@ -831,14 +1097,80 @@ export default function App() {
 
   function onDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault()
+    if (designLockedRef.current) { setStatus('La inserción está bloqueada durante Interacción'); return }
     const id = event.dataTransfer.getData('application/aerocircuit-symbol')
     const definition = allSymbols.find((item) => item.id === id)
     if (!definition || !paperRef.current) return
     const point = paperRef.current.clientToLocalPoint({ x: event.clientX, y: event.clientY })
+    const linkViews = paperRef.current.findLinkViewsAtPoint(point, { buffer: 10 })
+    if (linkViews.length) {
+      if (linkViews.length !== 1) { setStatus('Inserción en línea cancelada: hay varios conductores en el punto de colocación'); return }
+      const linkView = linkViews[0]!
+      const link = linkView.model
+      const semanticWire = connectionsRef.current.find((wire) => wire.id === String(link.id))
+      const path = linkView.getConnection()
+      const commands = path.serialize().match(/[a-zA-Z]/g) ?? []
+      const vertices = link.get('vertices') as unknown[] | undefined
+      const nearest = path.closestPoint(point)
+      const distance = nearest ? Math.hypot(nearest.x - point.x, nearest.y - point.y) : Infinity
+      if (!semanticWire || !isSimpleLineCandidate(commands, vertices?.length ?? 0, distance, 12 / zoom)) {
+        setStatus('Inserción en línea rechazada: seleccione el centro de un conductor recto simple sin vértices')
+        return
+      }
+      const snapshot = definition.definitionSnapshot as { ports?: ComponentPort[]; defaultInlinePorts?: { firstPortId: string; secondPortId: string } } | undefined
+      const ports = snapshot?.ports ?? []
+      const instanceId = newId('component')
+      const secondWireId = newId('wire')
+      const preview = planSeriesInsertion({ wire: semanticWire, allWires: connectionsRef.current, componentId: instanceId, ports, selectedPortIds: snapshot?.defaultInlinePorts ? [snapshot.defaultInlinePorts.firstPortId, snapshot.defaultInlinePorts.secondPortId] : undefined, secondWireId, segmentIsSimple: true })
+      if (preview.status === 'rejected') { setStatus(`Inserción en línea rechazada: ${preview.explanation}`); return }
+      const portPairs: Array<[string, string]> = preview.status === 'ready' ? [preview.selectedPorts.map((port) => port.id) as [string, string]] : preview.candidates.map(([first, second]) => [first.id, second.id] as [string, string])
+      const start = path.start ?? path.pointAtLength(0)
+      const end = path.end ?? path.pointAtLength(path.length())
+      if (!start || !end) { setStatus('No se pudo leer la geometría del cable'); return }
+      if (Math.abs(start.x - end.x) > 1 && Math.abs(start.y - end.y) > 1) { setStatus('Inserción en línea rechazada: el segmento no es ortogonal'); return }
+      const angle = Math.abs(end.x - start.x) < Math.abs(end.y - start.y) ? 90 : 0
+      const nearestPoint = { x: nearest!.x, y: nearest!.y }
+      setPendingSeriesInsertion({ definition, instanceId, wireId: semanticWire.id, secondWireId, position: nearestPoint, angle, portPairs, selectedPortPair: portPairs.length === 1 ? portPairs[0]!.join('|') : '' })
+      setStatus(preview.status === 'ambiguous' ? 'Seleccione los terminales que se insertarán en serie' : 'Vista previa de inserción en serie lista')
+      return
+    }
     addDefinition(definition, point.x, point.y)
   }
 
+  function confirmSeriesInsertion() {
+    const pending = pendingSeriesInsertion
+    const graph = graphRef.current
+    if (!pending || !graph) return
+    const semanticWire = connectionsRef.current.find((wire) => wire.id === pending.wireId)
+    const pair = pending.selectedPortPair.split('|')
+    if (!semanticWire || pair.length !== 2 || !pair[0] || !pair[1]) { setStatus('Seleccione un par de terminales compatibles'); return }
+    const ports = (pending.definition.definitionSnapshot as { ports?: ComponentPort[] } | undefined)?.ports ?? []
+    const plan = planSeriesInsertion({ wire: semanticWire, allWires: connectionsRef.current, componentId: pending.instanceId, ports, selectedPortIds: [pair[0], pair[1]], secondWireId: pending.secondWireId, segmentIsSimple: true })
+    if (plan.status !== 'ready') { setStatus(plan.status === 'ambiguous' ? 'La selección sigue siendo ambigua' : `Inserción cancelada: ${plan.explanation}`); return }
+    const baseId = pending.definition.catalogComponentId ?? pending.definition.id
+    const tag = `${baseId.toUpperCase().replaceAll(/[^A-Z0-9]/g, '')}-${graph.getElements().filter((cell) => Boolean(cell.get('componentData'))).length + 1}`
+    const size = { width: pending.definition.width ?? 90, height: pending.definition.height ?? 80 }
+    const cell = createComponentCell(pending.definition, pending.position.x - size.width / 2, pending.position.y - size.height / 2, tag, pending.instanceId)
+    if (pending.angle) cell.rotate(pending.angle, true)
+    suppressHistoryRef.current = true
+    try {
+      applySeriesInsertion(graph, pending.wireId, cell, plan)
+      connectionsRef.current = connectionsRef.current.filter((wire) => wire.id !== pending.wireId).concat(plan.wires)
+      sheetConnectionsRef.current[activeSheet] = connectionsRef.current
+      setConnections(connectionsRef.current)
+      suppressHistoryRef.current = false
+      recordHistoryRef.current()
+      setSelected([pending.instanceId])
+      setPendingSeriesInsertion(null)
+      setStatus(`${pending.definition.name} insertado en serie; se conservaron los extremos semánticos`)
+    } catch (error) {
+      suppressHistoryRef.current = false
+      setStatus(`No se pudo completar la inserción: ${error instanceof Error ? error.message : 'error del grafo'}`)
+    }
+  }
+
   function updateSelectedProperty(key: string, value: string) {
+    if (designLockedRef.current) return
     if (!selectedCell || !selectedData) return
     const data = selectedCell.get('componentData') as Record<string, unknown>
     const properties = { ...(data.properties as Record<string, unknown> | undefined), [key]: value || null }
@@ -847,10 +1179,27 @@ export default function App() {
   }
 
   function updateSelectedTag(value: string) {
+    if (designLockedRef.current) return
     if (!selectedCell || !selectedData) return
     const data = selectedCell.get('componentData') as Record<string, unknown>
     selectedCell.set('componentData', { ...data, tag: value })
     selectedCell.attr('label/text', value)
+  }
+
+  function dispatchInteraction(command: InteractionAction['command']) {
+    if (!interactionModeRef.current || !selectedCell || !selectedData?.definitionId) return
+    const instanceId = String(selectedCell.id)
+    const current = runtimeStates[instanceId] ?? createRuntimeComponentState(instanceId, selectedData.definitionId, selectedData.behaviorModelRef)
+    if (!current) { setStatus('Este componente no tiene una interacción demostrativa configurada'); return }
+    const action: InteractionAction = { id: crypto.randomUUID(), targetInstanceId: instanceId, command, requestedAt: new Date().toISOString() }
+    const result = applyInteractionAction(current, action)
+    setRuntimeStates((states) => ({ ...states, [instanceId]: result.state }))
+    setInteractionEvents((events) => [...events.slice(-99), result.event])
+    setStatus(result.event.diagnostic ?? `Comando ${command}: ${result.event.resultingState} (demostración discreta)`)
+  }
+
+  function resetInteraction() {
+    dispatchInteraction('reset')
   }
 
   function copySelected() {
@@ -917,9 +1266,49 @@ export default function App() {
     setZoomValue(value)
   }
 
-  function setActiveDrawingLevel(level: SymbolLevel) {
-    setDrawingLevel(level)
-    setSheets((current) => current.map((sheet) => sheet.id === activeSheet ? { ...sheet, level, levelName: `Nivel ${level}` } : sheet))
+  function focusLibrarySearch() {
+    if (leftTab === 'Biblioteca') {
+      librarySearchInputRef.current?.focus()
+      return
+    }
+    focusLibrarySearchAfterOpenRef.current = true
+    setLeftTab('Biblioteca')
+  }
+
+  function selectLibraryCategory(category: LibraryCategory) {
+    setSelectedLibraryId(category.libraryId)
+    setSelectedCategoryId(category.id)
+    setExpandedLibraryIds((current) => new Set(current).add(category.libraryId))
+    setExpandedCategoryIds((current) => {
+      const next = new Set(current)
+      let parentId = category.parentId
+      while (parentId) {
+        next.add(parentId)
+        parentId = libraryRegistry.categories.find((item) => item.id === parentId)?.parentId ?? null
+      }
+      return next
+    })
+  }
+
+  function renderLibraryCategoryNodes(libraryId: string, parentId: string | null, depth = 0): ReactNode {
+    return libraryRegistry.categories
+      .filter((category) => category.libraryId === libraryId && category.parentId === parentId)
+      .sort((a, b) => a.order - b.order)
+      .map((category) => {
+        const hasChildren = libraryRegistry.categories.some((item) => item.parentId === category.id)
+        const expanded = expandedCategoryIds.has(category.id)
+        return <div className="cad-library-category-branch" key={category.id}>
+          <div className={`cad-library-category-row ${selectedCategoryId === category.id ? 'selected' : ''}`} style={{ paddingLeft: `${depth * 11}px` }}>
+            {hasChildren
+              ? <button type="button" className="cad-library-toggle" aria-label={`${expanded ? 'Contraer' : 'Expandir'} ${category.name}`} aria-expanded={expanded} onClick={() => setExpandedCategoryIds((current) => { const next = new Set(current); if (next.has(category.id)) next.delete(category.id); else next.add(category.id); return next })}>{expanded ? '▾' : '▸'}</button>
+              : <span className="cad-library-toggle-spacer"/>}
+            <button type="button" className="cad-library-category-select" aria-pressed={selectedCategoryId === category.id} onClick={() => selectLibraryCategory(category)}>
+              <span>{category.name}</span><small>{countInCategory(category.id)}</small>
+            </button>
+          </div>
+          {hasChildren && expanded && <div className="cad-library-category-children">{renderLibraryCategoryNodes(libraryId, category.id, depth + 1)}</div>}
+        </div>
+      })
   }
 
   // Keyboard Shortcuts
@@ -941,14 +1330,12 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [selected, historyStep, removeSelected, rotateSelected])
 
-  if (screen === 'components') {
-    return <ComponentStudio onBack={() => setScreen('editor')} />
-  }
-
   const activeSheetObj = sheets.find((s) => s.id === activeSheet)
 
   return (
-    <div className="studio-visio">
+    <>
+    {screen === 'components' && <ComponentStudio onBack={() => setScreen('editor')} />}
+    <div className="studio-visio" style={screen === 'components' ? { display: 'none' } : undefined} aria-hidden={screen === 'components'}>
       {/* 1. TOP WINDOW BAR (Logo, Project Title, Search, Window Controls) */}
       <header className="win-titlebar">
         <div className="win-titlebar-left">
@@ -997,14 +1384,18 @@ export default function App() {
         </div>
       </header>
 
-      {/* 2. RIBBON MENU TABS (Archivo, Inicio, Insertar, Biblioteca, Herramientas, Simulación, Ver, Ayuda) */}
+      {/* 2. RIBBON MENU TABS */}
       <nav className="ribbon-tabs-bar" aria-label="Pestañas principales">
-        {['Archivo', 'Inicio', 'Insertar', 'Biblioteca', 'Herramientas', 'Simulación', 'Ver', 'Ayuda'].map(
+        {['Archivo', 'Inicio', 'Insertar', 'Biblioteca', 'Diseño', 'Herramientas', 'Interacción', 'Simulación', 'Troubleshooting', 'Ver', 'Ayuda'].map(
           (tabName) => (
             <button
               key={tabName}
               className={`ribbon-tab ${activeRibbonTab === tabName ? 'active' : ''}`}
-              onClick={() => setActiveRibbonTab(tabName)}
+              aria-pressed={activeRibbonTab === tabName}
+              onClick={() => {
+                setActiveRibbonTab(tabName)
+                if (tabName === 'Biblioteca') setLeftTab('Biblioteca')
+              }}
             >
               {tabName}
               {tabName === 'Archivo' && <span style={{ fontSize: '9px', marginLeft: '2px' }}>▾</span>}
@@ -1014,16 +1405,17 @@ export default function App() {
         <button
           className="ribbon-tab-special"
           onClick={() => setScreen('components')}
+          disabled={isDesignLocked}
           title="Abrir editor y catálogo de componentes"
         >
           ⚙ Estudio de Componentes
         </button>
       </nav>
 
-      {/* 3. RIBBON TOOLBAR & TOOL GROUPS (Visio-Style) */}
-      <section className="ribbon-container">
+      {/* 3. Ribbon contextual: cada pestaña expone únicamente sus grupos. */}
+      {![ 'Interacción', 'Simulación', 'Troubleshooting' ].includes(activeRibbonTab) && <section className="ribbon-container" aria-label={`Cinta ${activeRibbonTab}`}>
         {/* Archivo / Portapapeles */}
-        <div className="ribbon-group">
+        {activeRibbonTab === 'Archivo' && <div className="ribbon-group">
           <div className="ribbon-group-content">
             <button className="ribbon-btn-large" onClick={createNewProject}>
               <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -1058,10 +1450,10 @@ export default function App() {
             <button className="ribbon-btn-large" onClick={exportPdf} title="Imprimir hoja actual o guardar como PDF desde el navegador"><span>PDF</span></button>
           </div>
           <div className="ribbon-group-title">Archivo</div>
-        </div>
+        </div>}
 
         {/* Portapapeles (Cortar, Copiar, Pegar) */}
-        <div className="ribbon-group">
+        {activeRibbonTab === 'Inicio' && <div className="ribbon-group">
           <div className="ribbon-group-content">
             <div className="ribbon-btn-stack">
               <button className="ribbon-btn-small" onClick={() => { copySelected(); removeSelected() }} disabled={!selected.length}>
@@ -1080,10 +1472,10 @@ export default function App() {
             </div>
           </div>
           <div className="ribbon-group-title">Portapapeles</div>
-        </div>
+        </div>}
 
         {/* Herramientas de Puntero / Selección */}
-        <div className="ribbon-group">
+        {activeRibbonTab === 'Inicio' && <div className="ribbon-group">
           <div className="ribbon-group-content">
             <button
               className={`ribbon-btn-large ${activeTool === 'select' ? 'active' : ''}`}
@@ -1102,10 +1494,10 @@ export default function App() {
             </button>
           </div>
           <div className="ribbon-group-title">Herramientas</div>
-        </div>
+        </div>}
 
         {/* Insertar (Símbolo, Conector, Texto, Nota, Referencia) */}
-        <div className="ribbon-group">
+        {activeRibbonTab === 'Insertar' && <div className="ribbon-group">
           <div className="ribbon-group-content">
             <button
               className="ribbon-btn-large"
@@ -1122,7 +1514,7 @@ export default function App() {
               title="Añadir unión o conector explícito"
             >
               <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><line x1="6" y1="9" x2="18" y2="15"/></svg>
-              <span>Conector</span>
+              <span>Unión explícita</span>
             </button>
             <button className="ribbon-btn-large" disabled title="Herramienta de texto aún no implementada">
               <svg viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
@@ -1138,10 +1530,10 @@ export default function App() {
             </button>
           </div>
           <div className="ribbon-group-title">Insertar</div>
-        </div>
+        </div>}
 
         {/* Organizar (Alinear, Distribuir, Orden) */}
-        <div className="ribbon-group">
+        {activeRibbonTab === 'Inicio' && <div className="ribbon-group">
           <div className="ribbon-group-content">
             <button className="ribbon-btn-large" disabled title="Alineación aún no implementada">
               <svg viewBox="0 0 24 24"><line x1="21" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="21" y1="18" x2="3" y2="18"/></svg>
@@ -1157,10 +1549,10 @@ export default function App() {
             </button>
           </div>
           <div className="ribbon-group-title">Organizar</div>
-        </div>
+        </div>}
 
         {/* Transformar (Girar, Reflejar) */}
-        <div className="ribbon-group">
+        {activeRibbonTab === 'Inicio' && <div className="ribbon-group">
           <div className="ribbon-group-content">
             <button className="ribbon-btn-large" onClick={rotateSelected} disabled={!selected.length}>
               <svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
@@ -1172,9 +1564,10 @@ export default function App() {
             </button>
           </div>
           <div className="ribbon-group-title">Transformar</div>
-        </div>
+        </div>}
 
         {/* Opciones de Rejilla y Guías */}
+        {activeRibbonTab === 'Diseño' && <>
         <div className="ribbon-group">
           <div className="ribbon-group-content">
             <div className="ribbon-options-column">
@@ -1204,10 +1597,51 @@ export default function App() {
               </label>
             </div>
           </div>
-          <div className="ribbon-group-title">Mostrar</div>
+          <div className="ribbon-group-title">Hoja y cuadrícula</div>
         </div>
+        <div className="ribbon-group">
+          <div className="ribbon-group-content">
+            <button className="ribbon-btn-large" disabled title="La configuración de tamaño de hoja aún no está implementada"><span>Tamaño de hoja<br/>Pendiente</span></button>
+          </div>
+          <div className="ribbon-group-title">Configuración de hoja</div>
+        </div>
+        </>}
 
-        {/* Zoom */}
+        {/* Biblioteca: acceso al árbol compartido de bibliotecas del CAD. */}
+        {activeRibbonTab === 'Biblioteca' && <>
+          <div className="ribbon-group">
+            <div className="ribbon-group-content">
+              <button className="ribbon-btn-large" onClick={() => setLeftTab('Biblioteca')}><span>Abrir panel<br/>Biblioteca</span></button>
+              <button className="ribbon-btn-large" onClick={focusLibrarySearch}><span>Buscar<br/>símbolos</span></button>
+              <button className="ribbon-btn-large" onClick={() => { setLeftTab('Biblioteca'); setSelectedLibraryId('all'); setSelectedCategoryId(null) }}><span>Todos los<br/>símbolos</span></button>
+              <button className="ribbon-btn-large" onClick={() => setScreen('components')} disabled={isDesignLocked} title={isDesignLocked ? 'Cambie a Diseño para administrar bibliotecas' : 'Abrir el Estudio de Componentes'}><span>Administrar<br/>bibliotecas</span></button>
+            </div>
+            <div className="ribbon-group-title">Bibliotecas</div>
+          </div>
+          <div className="ribbon-group ribbon-info-group" role="note">
+            <div className="ribbon-group-content"><span>La búsqueda y las categorías se encuentran en el panel Biblioteca. Las asociaciones organizan el catálogo; no restringen el esquema.</span></div>
+            <div className="ribbon-group-title">Uso del catálogo</div>
+          </div>
+        </>}
+
+        {/* Herramientas disponibles y herramientas futuras claramente separadas. */}
+        {activeRibbonTab === 'Herramientas' && <>
+          <div className="ribbon-group ribbon-info-group" role="note">
+            <div className="ribbon-group-content"><span>Disponibles: seleccionar y mover símbolos en el lienzo; insertar uniones explícitas desde Insertar.</span></div>
+            <div className="ribbon-group-title">Herramientas actuales</div>
+          </div>
+          <div className="ribbon-group">
+            <div className="ribbon-group-content">
+              <button className="ribbon-btn-large" disabled title="La especificación de conexiones está pendiente de aprobación; consulte ADR-009"><span>Conductores<br/>Pendiente</span></button>
+              <button className="ribbon-btn-large" disabled title="La especificación de conexiones está pendiente de aprobación; consulte ADR-009"><span>Tuberías y ductos<br/>Pendiente</span></button>
+              <button className="ribbon-btn-large" disabled title="Las derivaciones especializadas no están implementadas"><span>Derivaciones<br/>Pendiente</span></button>
+            </div>
+            <div className="ribbon-group-title">Conexiones futuras</div>
+          </div>
+        </>}
+
+        {/* Zoom y paneles visibles. */}
+        {activeRibbonTab === 'Ver' && <>
         <div className="ribbon-group">
           <div className="ribbon-group-content">
             <div className="ribbon-zoom-box">
@@ -1240,7 +1674,54 @@ export default function App() {
           </div>
           <div className="ribbon-group-title">Zoom</div>
         </div>
-      </section>
+        <div className="ribbon-group">
+          <div className="ribbon-group-content">
+            <div className="ribbon-btn-stack">
+              <button className="ribbon-btn-small" onClick={() => setLeftTab('Biblioteca')}>Biblioteca</button>
+              <button className="ribbon-btn-small" onClick={() => setLeftTab('Navegador')}>Navegador</button>
+              <button className="ribbon-btn-small" onClick={() => setLeftTab('Proyecto')}>Proyecto</button>
+            </div>
+            <div className="ribbon-btn-stack">
+              <button className="ribbon-btn-small" onClick={() => setActiveInspectorTab('Propiedades')}>Propiedades</button>
+              <button className="ribbon-btn-small" onClick={() => setActiveInspectorTab('Información')}>Información</button>
+            </div>
+          </div>
+          <div className="ribbon-group-title">Paneles</div>
+        </div>
+        <div className="ribbon-group">
+          <div className="ribbon-group-content ribbon-options-column">
+            <label className="ribbon-checkbox" title="Efecto de presentación; no representa un cálculo físico"><input type="checkbox" checked={wireAnimationEnabled} onChange={(event) => setWireAnimationEnabled(event.target.checked)} /><span>Animación visual de conexiones</span></label>
+            {wireAnimationEnabled && <div className="wire-animation-options" aria-label="Opciones de animación visual"><label>Color <input aria-label="Color de animación" type="color" value={wireAnimationColor} onChange={(event) => setWireAnimationColor(event.target.value)} /></label><label>Velocidad <input aria-label="Velocidad de animación" type="range" min="0.4" max="3" step="0.1" value={wireAnimationSpeed} onChange={(event) => setWireAnimationSpeed(Number(event.target.value))} /></label><select aria-label="Estado visual de conexión" value={wireVisualState} onChange={(event) => setWireVisualState(event.target.value as WireVisualState)}><option value="active">Activa · visual</option><option value="indeterminate">Indeterminada</option><option value="inactive">Inactiva</option></select><select aria-label="Dirección de animación" value={wireAnimationDirection} onChange={(event) => setWireAnimationDirection(event.target.value as 'forward' | 'reverse')}><option value="forward">Dirección A</option><option value="reverse">Dirección B</option></select><small>Solo visual; no calcula corriente, caudal ni señales.</small></div>}
+          </div>
+          <div className="ribbon-group-title">Vista superpuesta</div>
+        </div>
+        </>}
+
+        {activeRibbonTab === 'Ayuda' && <>
+          <div className="ribbon-group ribbon-info-group" role="note"><div className="ribbon-group-content"><strong>Documentación del proyecto</strong><span>docs/ARQUITECTURA.md · docs/PLAN_INCREMENTAL.md · docs/REGISTRO_ACEPTACION_FUNCIONAL.md</span></div><div className="ribbon-group-title">Guías</div></div>
+          <div className="ribbon-group ribbon-info-group" role="note"><div className="ribbon-group-content"><strong>Limitaciones</strong><span>Simulación física, diagnóstico automático y herramientas especializadas de conductores/tuberías no están implementados.</span></div><div className="ribbon-group-title">Información técnica</div></div>
+        </>}
+      </section>}
+
+      {activeRibbonTab === 'Interacción' && <InteractionRibbon state={selectedRuntimeState} events={interactionEvents} onAction={dispatchInteraction} onReset={resetInteraction} />}
+      {(activeRibbonTab === 'Simulación' || activeRibbonTab === 'Troubleshooting') && <section className="ribbon-container interaction-ribbon" role="status"><div className="interaction-safety-note">{activeRibbonTab.toUpperCase()} · Pendiente de una fase posterior. No se ejecuta simulación física ni diagnóstico de fallas.</div></section>}
+      {pendingSeriesInsertion && <section className="series-insertion-preview" role="dialog" aria-label="Vista previa de inserción en serie">
+        <div><strong>Vista previa · Insertar en serie sobre {pendingSeriesInsertion.wireId}</strong><p>La conexión original se dividirá en dos conductores con terminales identificados.</p></div>
+        <svg viewBox={`0 0 ${pendingSeriesInsertion.definition.width ?? 90} ${pendingSeriesInsertion.definition.height ?? 80}`} role="img" aria-label={`Símbolo ${pendingSeriesInsertion.definition.name}`}>
+          <path d={pendingSeriesInsertion.definition.svgPath} fill="none" stroke="#173b48" strokeWidth="2.2" />
+        </svg>
+        <div className="series-insertion-ports">
+          {pendingSeriesInsertion.portPairs.length === 1 ? <span>Terminales: {pendingSeriesInsertion.portPairs[0]!.join(' ↔ ')}</span> : <label>Par de terminales
+            <select aria-label="Par de terminales para inserción" value={pendingSeriesInsertion.selectedPortPair} onChange={(event) => setPendingSeriesInsertion({ ...pendingSeriesInsertion, selectedPortPair: event.target.value })}>
+              <option value="">Seleccione un par</option>
+              {pendingSeriesInsertion.portPairs.map((pair) => <option key={pair.join('|')} value={pair.join('|')}>{pair.join(' ↔ ')}</option>)}
+            </select>
+          </label>}
+          <span>Posición: {Math.round(pendingSeriesInsertion.position.x)}, {Math.round(pendingSeriesInsertion.position.y)} · {pendingSeriesInsertion.angle}°</span>
+        </div>
+        <button onClick={confirmSeriesInsertion} disabled={!pendingSeriesInsertion.selectedPortPair}>Insertar</button>
+        <button onClick={() => setPendingSeriesInsertion(null)}>Cancelar</button>
+      </section>}
 
       {/* 4. MAIN WORKSPACE WITH 3-COLUMN SPLIT */}
       <div className="main-workspace">
@@ -1268,114 +1749,52 @@ export default function App() {
                   <line x1="21" y1="21" x2="16.65" y2="16.65" strokeWidth="2" />
                 </svg>
                 <input
+                  ref={librarySearchInputRef}
                   placeholder="Buscar símbolos..."
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
               </div>
 
-              {/* Selector de Vista: Por ATA / Por Categoría */}
-              <div className="view-mode-selector">
-                <span>Vista:</span>
-                <div className="view-mode-toggle">
-                  <button
-                    className={`view-mode-btn ${libraryViewMode === 'ata' ? 'active' : ''}`}
-                    onClick={() => setLibraryViewMode('ata')}
-                  >
-                    Por ATA
-                  </button>
-                  <button
-                    className={`view-mode-btn ${libraryViewMode === 'category' ? 'active' : ''}`}
-                    onClick={() => setLibraryViewMode('category')}
-                  >
-                    Por categoría
-                  </button>
-                </div>
+              {libraryState.error && <div className="cad-library-error" role="alert">Registro de bibliotecas no disponible: {libraryState.error}</div>}
+              <div className="cad-library-shortcuts">
+                <button type="button" aria-pressed={selectedLibraryId === 'all'} onClick={() => { setSelectedLibraryId('all'); setSelectedCategoryId(null) }}>Todos los símbolos <small>{catalog.components.length}</small></button>
+                <button type="button" aria-pressed={selectedLibraryId === 'unclassified'} onClick={() => { setSelectedLibraryId('unclassified'); setSelectedCategoryId(null) }}>Sin clasificar <small>{unclassifiedMasterIds.size}</small></button>
+              </div>
+              <div className="cad-library-tree" aria-label="Bibliotecas de símbolos">
+                {activeLibraries.map((library) => {
+                  const expanded = expandedLibraryIds.has(library.id)
+                  const selected = selectedLibraryId === library.id && selectedCategoryId === null
+                  const categories = libraryRegistry.categories.filter((item) => item.libraryId === library.id && item.parentId === null)
+                  return <section className="cad-library-tree-item" key={library.id}>
+                    <div className={`cad-library-tree-header ${selected ? 'selected' : ''}`}>
+                      <button type="button" className="cad-library-toggle" aria-label={`${expanded ? 'Contraer' : 'Expandir'} biblioteca ${library.name}`} aria-expanded={expanded} onClick={() => setExpandedLibraryIds((current) => { const next = new Set(current); if (next.has(library.id)) next.delete(library.id); else next.add(library.id); return next })}>{expanded ? '▾' : '▸'}</button>
+                      <button type="button" className="cad-library-select" aria-pressed={selected} onClick={() => { setSelectedLibraryId(library.id); setSelectedCategoryId(null) }}>{library.name}<small>{countInLibrary(library.id)}</small></button>
+                    </div>
+                    {expanded && <div className="cad-library-category-list">{categories.length ? renderLibraryCategoryNodes(library.id, null) : <p className="cad-library-empty-tree">Sin categorías</p>}</div>}
+                  </section>
+                })}
+                {activeLibraries.length === 0 && <p className="cad-library-empty-tree">No hay bibliotecas activas.</p>}
               </div>
 
-              {/* Árbol de Bibliotecas ATA (Nivel 1, 2, 3) */}
-              <div className="ata-tree-container">
-                {libraryViewMode === 'ata' ? (
-                  ataTreeData.map((ataNode) => {
-                    const isExpanded = expandedAtas[ataNode.code] ?? false
-                    const isAtaSelected = ataFilter === ataNode.code
-                    return (
-                      <div key={ataNode.code} className="ata-tree-item">
-                        <div
-                          className={`ata-tree-header ${isAtaSelected ? 'active' : ''}`}
-                          onClick={() => {
-                            setExpandedAtas((prev) => ({ ...prev, [ataNode.code]: !isExpanded }))
-                            setAtaFilter(ataNode.code)
-                          }}
-                        >
-                          <span>{isExpanded ? '▾' : '▸'}</span>
-                          <strong>
-                            ATA {ataNode.code} – {ataNode.name}
-                          </strong>
-                        </div>
-                        {isExpanded && (
-                          <div className="ata-tree-children">
-                            {ataNode.levels.map((lvl) => {
-                              const isLvlActive =
-                                drawingLevel === lvl.level && ataFilter === ataNode.code
-                              return (
-                                <div
-                                  key={lvl.level}
-                                  className={`ata-level-row ${isLvlActive ? 'active' : ''}`}
-                                  onClick={() => {
-                                    setActiveDrawingLevel(lvl.level as SymbolLevel)
-                                    setAtaFilter(ataNode.code)
-                                  }}
-                                >
-                                  <span>
-                                    {isLvlActive ? '▾' : '▸'} {lvl.name}
-                                  </span>
-                                  <span className="level-count-badge">({lvl.count})</span>
-                                </div>
-                              )
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })
-                ) : (
-                  <div style={{ padding: '6px' }}>
-                    {categories.map((cat) => (
-                      <div
-                        key={cat}
-                        className={`ata-level-row ${category === cat ? 'active' : ''}`}
-                        onClick={() => setCategory(cat)}
-                      >
-                        <span>{cat}</span>
-                        <span className="level-count-badge">
-                          {cat === 'Todas'
-                            ? allSymbols.length
-                            : allSymbols.filter((s) => s.subcategory === cat).length}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Galería de símbolos SVG con miniaturas y nombres */}
+              {/* Galería de representaciones SVG asociadas a la selección */}
               <div className="symbol-gallery-panel">
                 <div className="symbol-gallery-header">
-                  <span>Símbolos — ATA {ataFilter} / Nivel {drawingLevel}</span>
+                  <span title={librarySelectionLabel}>{librarySelectionLabel}</span>
                   <span style={{ fontSize: '10px' }}>({filtered.length})</span>
                 </div>
                 <div className="symbol-grid">
-                  {filtered.slice(0, 18).map((stencil) => (
+                  {filtered.map((stencil) => (
                     <div
                       key={stencil.id}
                       className="symbol-grid-card"
-                      draggable
+                      draggable={!isDesignLocked}
                       onDragStart={(e) =>
                         e.dataTransfer.setData('application/aerocircuit-symbol', stencil.id)
                       }
                       onClick={() => addDefinition(stencil)}
-                      title={`Insertar ${stencil.name} (ATA ${stencil.ata?.join(', ') || ataFilter} N${stencil.level})`}
+                      aria-disabled={isDesignLocked}
+                      title={`Insertar ${stencil.name} · representación Nivel ${stencil.level ?? 'sin definir'} · ${stencil.catalogComponentId ?? stencil.id}`}
                     >
                       <svg viewBox={`0 0 ${stencil.width ?? 90} ${stencil.height ?? 80}`}>
                         <path
@@ -1388,8 +1807,13 @@ export default function App() {
                         />
                       </svg>
                       <span>{stencil.name}</span>
+                      <small>Nivel {stencil.level ?? 'sin definir'}</small>
                     </div>
                   ))}
+                  {!filtered.length && <div className="cad-library-empty-results" role="status">
+                    <span>{queryText ? 'No hay símbolos que coincidan con la búsqueda global.' : selectedCategoryId ? 'Esta categoría no tiene símbolos asociados.' : selectedLibraryId === 'unclassified' ? 'No hay símbolos sin clasificar.' : selectedLibraryId !== 'all' ? 'Esta biblioteca no tiene símbolos asociados.' : 'El catálogo no contiene símbolos.'}</span>
+                    {selectedLibraryId !== 'all' && <button type="button" onClick={() => { setSelectedLibraryId('all'); setSelectedCategoryId(null) }}>Ir a Todos los símbolos</button>}
+                  </div>}
                 </div>
               </div>
             </>
@@ -1452,9 +1876,10 @@ export default function App() {
                 {sheets.length > 1 && (
                   <span
                     className="close-tab"
+                    aria-disabled={isDesignLocked}
                     onClick={(e) => {
                       e.stopPropagation()
-                      removeSheet(sheet.id)
+                      if (!isDesignLocked) removeSheet(sheet.id)
                     }}
                   >
                     ×
@@ -1462,7 +1887,7 @@ export default function App() {
                 )}
               </div>
             ))}
-            <button className="add-sheet-tab-btn" onClick={addSheet} title="Nueva Hoja Técnica">
+            <button className="add-sheet-tab-btn" onClick={addSheet} title="Nueva Hoja Técnica" disabled={isDesignLocked}>
               ＋
             </button>
           </div>
@@ -1569,7 +1994,7 @@ export default function App() {
             ) : activeInspectorTab === 'Propiedades' ? (
               <>
                 <section className="inspector-accordion"><div className="accordion-header">Componente</div><div className="accordion-body">
-                  <label className="prop-row"><span className="prop-label">Etiqueta</span><input aria-label="Etiqueta de instancia" value={selectedData.tag ?? ''} onChange={(event) => updateSelectedTag(event.target.value)} /></label>
+                  <label className="prop-row"><span className="prop-label">Etiqueta</span><input disabled={isDesignLocked} aria-label="Etiqueta de instancia" value={selectedData.tag ?? ''} onChange={(event) => updateSelectedTag(event.target.value)} /></label>
                   <div className="prop-row"><span className="prop-label">Nombre</span><span className="prop-value">{selectedData.name ?? 'Sin nombre'}</span></div>
                   <div className="prop-row"><span className="prop-label">Definición</span><span className="prop-value">{selectedData.definitionId ?? 'Sin ID'}</span></div>
                   <div className="prop-row"><span className="prop-label">Dominio</span><span className="prop-value">{selectedData.domain ?? 'unknown'}</span></div>
@@ -1578,7 +2003,54 @@ export default function App() {
                   <div className="prop-row"><span className="prop-label">Estado</span><span className="prop-status-tag">{selectedData.validationStatus ?? 'unvalidated'}</span></div>
                 </div></section>
                 <section className="inspector-accordion"><div className="accordion-header">Terminales ({selectedData.ports?.length ?? 0})</div><div className="accordion-body">{selectedData.ports?.map((port) => <div className="prop-row" key={port.id}><span className="prop-label">{port.label || port.id}</span><span className="prop-value">{port.domain} · {port.interfaceId ?? 'interfaz sin definir'}</span></div>)}</div></section>
-                <section className="inspector-accordion"><div className="accordion-header">Propiedades de instancia</div><div className="accordion-body">{Object.entries(selectedData.properties ?? {}).length ? Object.entries(selectedData.properties ?? {}).map(([key, value]) => <label className="prop-row" key={key}><span className="prop-label">{key}</span><input aria-label={`Propiedad ${key}`} value={value == null ? '' : String(value)} placeholder="Sin dato" onChange={(event) => updateSelectedProperty(key, event.target.value)} /></label>) : <span className="prop-value">Sin propiedades con valor definido.</span>}</div></section>
+                <section className="inspector-accordion"><div className="accordion-header">Propiedades de instancia</div><div className="accordion-body">{Object.entries(selectedData.properties ?? {}).length ? Object.entries(selectedData.properties ?? {}).map(([key, value]) => <label className="prop-row" key={key}><span className="prop-label">{key}</span><input disabled={isDesignLocked} aria-label={`Propiedad ${key}`} value={value == null ? '' : String(value)} placeholder="Sin dato" onChange={(event) => updateSelectedProperty(key, event.target.value)} /></label>) : <span className="prop-value">Sin propiedades con valor definido.</span>}</div></section>
+                {(() => {
+                  const relayModel = [...AERONAUTICAL_RELAY_MODELS, ...BOEING_WDM_RELAY_MODELS].find((m) => m.id === selectedData.definitionId)
+                  if (!relayModel) return null
+                  const rawData = selectedCell?.get('componentData') as { deviceInstanceId?: string; symbolUseId?: string; representationRole?: string } | undefined
+                  const devId = rawData?.deviceInstanceId ?? (selectedData.tag ? `dev-${selectedData.tag}` : `dev-${String(selectedCell?.id ?? 'rel')}`)
+                  const allSheetInstances = sheets.flatMap((sheet) => {
+                    const list = sheet.id === activeSheet ? _componentInstances : (sheetComponentsRef.current[sheet.id] ?? [])
+                    return list.filter((inst) => inst.deviceInstanceId === devId).map((inst) => ({ sheet, inst }))
+                  })
+                  return (
+                    <section className="inspector-accordion" aria-label="Dispositivo compuesto">
+                      <div className="accordion-header">Dispositivo compuesto ({selectedData.tag ?? devId})</div>
+                      <div className="accordion-body">
+                        <div className="prop-row"><span className="prop-label">deviceInstanceId</span><span className="prop-value">{devId}</span></div>
+                        {rawData?.symbolUseId && <div className="prop-row"><span className="prop-label">symbolUseId</span><span className="prop-value">{rawData.symbolUseId}</span></div>}
+                        <div className="prop-row"><span className="prop-label">Insertar representación</span></div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                          {relayModel.representations.map((rep) => (
+                            <button
+                              key={rep.id}
+                              type="button"
+                              className="ribbon-btn-small"
+                              disabled={isDesignLocked}
+                              onClick={() => insertCompositeRepresentation(relayModel, rep.id, devId, selectedData.tag ?? 'K2')}
+                            >
+                              ＋ {rep.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="prop-row"><span className="prop-label">Representaciones ({allSheetInstances.length})</span></div>
+                        {allSheetInstances.map(({ sheet, inst }) => (
+                          <button
+                            key={inst.id}
+                            type="button"
+                            className="ribbon-btn-small"
+                            onClick={() => {
+                              if (sheet.id !== activeSheet) switchSheet(sheet.id)
+                              setSelected([inst.id])
+                            }}
+                          >
+                            {sheet.name} · {inst.representationRole ?? 'rep'} ({inst.symbolUseId ?? inst.id})
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  )
+                })()}
               </>
             ) : (
               <section className="inspector-accordion"><div className="accordion-header">Procedencia y revisión</div><div className="accordion-body"><span>{selectedData.definitionVersion ? `Revisión ${selectedData.definitionVersion}` : 'Revisión no especificada'}</span><p>Los valores técnicos sin referencia permanecen desconocidos. La interfaz no valida aeronavegabilidad ni comportamiento físico.</p></div></section>
@@ -1602,9 +2074,6 @@ export default function App() {
           </div>
           <div className="statusbar-item">
             <span>Nivel: {drawingLevel}</span>
-          </div>
-          <div className="statusbar-item">
-            <span>ATA: {ataFilter}</span>
           </div>
           <div className="statusbar-item">
             <span>Cuadrícula: 5 mm</span>
@@ -1642,5 +2111,6 @@ export default function App() {
         </div>
       </footer>
     </div>
+    </>
   )
 }

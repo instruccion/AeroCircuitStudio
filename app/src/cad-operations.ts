@@ -2,6 +2,14 @@ import { dia, shapes } from '@joint/core'
 import { isPortCompatible, type PortDefinition, type SymbolDefinition, type WireConnection } from './domain'
 
 export function createComponentCell(definition: SymbolDefinition, x: number, y: number, tag?: string, id = `component-${crypto.randomUUID()}`) {
+  const partMarkup = definition.svgParts?.length ? definition.svgParts.map((_, index) => ({ tagName: 'path', selector: `vectorPart${index}` })) : undefined
+  const partAttrs = definition.svgParts?.length ? Object.fromEntries(definition.svgParts.map((part, index) => {
+    const stroke: NonNullable<NonNullable<SymbolDefinition['svgParts']>[number]['stroke']> = part.stroke ?? definition.svgDefaultStroke ?? { width: 2.2, color: '#172b3b', dash: 'solid' as const, lineCap: 'round' as const, lineJoin: 'round' as const }
+    const offsetTransform = `translate(${part.offsetX} ${part.offsetY})`
+    const transform = part.transform ? `${part.transform} ${offsetTransform}` : offsetTransform
+    const dash = stroke.dash === 'solid' ? undefined : `${stroke.dashLength ?? (stroke.dash === 'dotted' ? 1 : 6)} ${stroke.dashGap ?? (stroke.dash === 'dotted' ? 3 : 4)}`
+    return [`vectorPart${index}`, { d: part.d, transform, fill: stroke.fill ?? 'none', fillOpacity: stroke.fillOpacity ?? 1, stroke: stroke.color, strokeWidth: stroke.width, strokeDasharray: dash, strokeLinecap: stroke.lineCap, strokeLinejoin: stroke.lineJoin, opacity: stroke.opacity ?? 1 }]
+  })) : undefined
   const visualPorts = definition.ports.map((port, index) => ({
     ...port,
     x: definition.portPositions?.[port.id]?.x ?? port.x ?? (index === 0 ? 0 : index === 1 ? definition.width ?? 90 : (definition.width ?? 90) / 2),
@@ -9,10 +17,12 @@ export function createComponentCell(definition: SymbolDefinition, x: number, y: 
   }))
   const cell = new shapes.standard.Path({
     id,
+    ...(partMarkup ? { markup: partMarkup } : {}),
     position: { x, y },
     size: { width: definition.width ?? 90, height: definition.height ?? 80 },
     attrs: {
-      body: { d: definition.svgPath, fill: 'none', stroke: '#172b3b', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+      body: { d: definition.svgPath, fill: 'none', stroke: definition.svgDefaultStroke?.color ?? '#172b3b', strokeWidth: definition.svgDefaultStroke?.width ?? 2.2, strokeLinecap: definition.svgDefaultStroke?.lineCap ?? 'round', strokeLinejoin: definition.svgDefaultStroke?.lineJoin ?? 'round' },
+      ...(partAttrs ?? {}),
       label: { text: tag ?? definition.name, fill: '#334155', fontSize: 10.5, refY: (definition.height ?? 80) + 12, textAnchor: 'middle', textVerticalAnchor: 'top', fontFamily: 'Segoe UI, Arial' },
     },
     ports: {
@@ -43,6 +53,23 @@ export function createComponentCell(definition: SymbolDefinition, x: number, y: 
   return cell
 }
 
+/** Create a component centered on a canvas anchor, clamped to the visible paper bounds. */
+export function createComponentAtAnchor(
+  definition: SymbolDefinition,
+  anchor: { x: number; y: number },
+  bounds: { width: number; height: number },
+  tag?: string,
+  id?: string,
+) {
+  const width = definition.width ?? 90
+  const height = definition.height ?? 80
+  const position = {
+    x: Math.min(Math.max(anchor.x - width / 2, 0), Math.max(bounds.width - width, 0)),
+    y: Math.min(Math.max(anchor.y - height / 2, 0), Math.max(bounds.height - height, 0)),
+  }
+  return createComponentCell(definition, position.x, position.y, tag, id)
+}
+
 /** Extract a semantic wire only when both graphical endpoints identify compatible ports or explicit junctions. */
 export function connectionFromLink(graph: dia.Graph, link: dia.Link): WireConnection | null {
   const source = link.get('source') as { id?: unknown; port?: unknown }
@@ -68,11 +95,14 @@ export function connectionFromLink(graph: dia.Graph, link: dia.Link): WireConnec
   if (!sourceIsJunction && !targetIsJunction && (!sourcePort || !targetPort || !isPortCompatible(sourcePort, targetPort))) return null
   const domain = sourcePort?.domain ?? targetPort?.domain ?? (sourceJunction?.domain as WireConnection['domain'] | undefined) ?? (targetJunction?.domain as WireConnection['domain'] | undefined)
   if (!domain) return null
+  const interfaceId = sourcePort?.interfaceId ?? targetPort?.interfaceId
+  if (!sourceIsJunction && !targetIsJunction && sourcePort?.interfaceId && targetPort?.interfaceId && sourcePort.interfaceId !== targetPort.interfaceId) return null
   return {
     id: String(link.id),
     source: { elementId: source.id, portId: sourcePortId! },
     target: { elementId: target.id, portId: targetPortId! },
     domain,
+    interfaceId,
     route: 'orthogonal',
   }
 }

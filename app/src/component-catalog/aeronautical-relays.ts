@@ -1,0 +1,434 @@
+import type { ComponentPort, ComponentRecord, ComponentRevision, SymbolDefinition } from './types'
+
+export type RelayCoilKind = 'single' | 'double'
+
+export interface RelayCoilDefinition {
+  id: string
+  kind: RelayCoilKind
+  terminals: readonly string[]
+  functionalRelationToOtherCoils: 'unknown'
+  validationStatus: 'unvalidated'
+}
+
+export interface RelayContactGroupDefinition {
+  id: string
+  label: string
+  terminals: readonly string[]
+}
+
+export interface CompositeRepresentationTemplate {
+  id: string
+  role: 'coil' | 'contact'
+  label: string
+  symbol: SymbolDefinition
+  ports: ComponentPort[]
+}
+
+export interface AeronauticalRelayModel {
+  id: string
+  code: string
+  name: string
+  referencePage: 57 | 58
+  coils: readonly RelayCoilDefinition[]
+  contactGroups: readonly RelayContactGroupDefinition[]
+  representations: readonly CompositeRepresentationTemplate[]
+  record: ComponentRecord
+}
+
+function makePort(id: string, label: string, x: number, y: number): ComponentPort {
+  return {
+    id,
+    name: label,
+    label,
+    x,
+    y,
+    domain: 'electrical_power',
+    interfaceId: 'electrical_conductor_dc',
+    role: 'pasivo',
+    direction: 'passive',
+    causality: 'unknown',
+    referenceConvention: { positiveFlow: null, positiveEffort: null },
+    variables: [],
+    constraints: {},
+    multiplicity: { min: 0, max: null },
+    validation: 'not_validated',
+  }
+}
+
+function makeSymbol(path: string, width = 90, height = 80): SymbolDefinition {
+  return { width, height, path, level: 3, primitives: [], mirrorX: false, mirrorY: false }
+}
+
+const COIL_PATH = 'M 10 40 H 25 A 15 15 0 1 1 24.99 40 M 25 40 H 65 M 65 40 H 80 M 32 32 L 58 48'
+const CONTACT_NO_PATH = 'M 10 40 H 32 M 58 40 H 80 M 32 40 L 56 26'
+const CONTACT_SPDT_PATH = 'M 10 40 H 32 M 32 40 L 56 26 M 58 24 H 80 M 58 56 H 80 M 58 56 L 52 50'
+const CONTACT_CONTACTOR_PATH = 'M 10 40 H 30 M 60 40 H 80 M 30 34 V 46 M 60 34 V 46 M 30 40 L 58 24'
+
+function buildRelayRecord(
+  id: string,
+  code: string,
+  name: string,
+  referencePage: 57 | 58,
+  symbol: SymbolDefinition,
+  ports: ComponentPort[],
+): ComponentRecord {
+  const revisionId = `${id}@0.1.0`
+  const revision: ComponentRevision = {
+    revisionId,
+    revision: 1,
+    version: '0.1.0',
+    createdAt: '2026-12-29T00:00:00.000Z',
+    lifecycle: 'draft',
+    code,
+    name,
+    family: 'Relé aeronáutico',
+    domains: ['electrical_power'],
+    ata: [],
+    manufacturer: null,
+    manufacturerReference: null,
+    symbol,
+    symbolVariants: [],
+    ports,
+    parameters: [],
+    behavior: {
+      modelId: null,
+      version: null,
+      kind: 'unknown',
+      states: [],
+      commands: [],
+      observations: [],
+      validation: 'unknown',
+    },
+    failures: [],
+    applicability: [],
+    validation: {
+      graphics: 'draft',
+      connectivity: 'draft',
+      physics: 'unknown',
+      references: [`SIMBOLOGÍA Y ESQUEMÁTICOS AERONÁUTICOS Rev.1, pág. ${referencePage}`],
+    },
+  }
+  return { id, currentRevisionId: revisionId, revisions: [revision] }
+}
+
+const SINGLE_COIL: RelayCoilDefinition = {
+  id: 'coil-1',
+  kind: 'single',
+  terminals: ['X1', 'X2'],
+  functionalRelationToOtherCoils: 'unknown',
+  validationStatus: 'unvalidated',
+}
+
+const DOUBLE_COILS: readonly RelayCoilDefinition[] = [
+  {
+    id: 'coil-1',
+    kind: 'double',
+    terminals: ['X1', 'X2'],
+    functionalRelationToOtherCoils: 'unknown',
+    validationStatus: 'unvalidated',
+  },
+  {
+    id: 'coil-2',
+    kind: 'double',
+    terminals: ['Y1', 'Y2'],
+    functionalRelationToOtherCoils: 'unknown',
+    validationStatus: 'unvalidated',
+  },
+]
+
+function coilRepresentation(): CompositeRepresentationTemplate {
+  return {
+    id: 'coil',
+    role: 'coil',
+    label: 'Bobina (X1/X2)',
+    symbol: makeSymbol(COIL_PATH),
+    ports: [makePort('X1', 'X1', 0, 40), makePort('X2', 'X2', 90, 40)],
+  }
+}
+
+function spstContactRepresentation(id: string, label: string, t1: string, t2: string): CompositeRepresentationTemplate {
+  return {
+    id,
+    role: 'contact',
+    label,
+    symbol: makeSymbol(CONTACT_NO_PATH),
+    ports: [makePort(t1, t1, 0, 40), makePort(t2, t2, 90, 40)],
+  }
+}
+
+function spdtContactRepresentation(
+  id: string,
+  label: string,
+  common: string,
+  nc: string,
+  no: string,
+): CompositeRepresentationTemplate {
+  return {
+    id,
+    role: 'contact',
+    label,
+    symbol: makeSymbol(CONTACT_SPDT_PATH),
+    ports: [makePort(common, common, 0, 40), makePort(nc, nc, 90, 24), makePort(no, no, 90, 56)],
+  }
+}
+
+export const AERONAUTICAL_RELAY_MODELS: readonly AeronauticalRelayModel[] = [
+  (() => {
+    const reps = [coilRepresentation(), spstContactRepresentation('contact-a', 'Contacto SPST (A1/A2)', 'A1', 'A2')]
+    return {
+      id: 'aero.relay.spst',
+      code: 'REL-SPST',
+      name: 'Relé SPST aeronáutico',
+      referencePage: 57,
+      coils: [SINGLE_COIL],
+      contactGroups: [{ id: 'A', label: 'Grupo A', terminals: ['A1', 'A2'] }],
+      representations: reps,
+      record: buildRelayRecord('aero.relay.spst', 'REL-SPST', 'Relé SPST aeronáutico', 57, reps[0].symbol, reps[0].ports),
+    }
+  })(),
+  (() => {
+    const reps = [
+      coilRepresentation(),
+      spstContactRepresentation('contact-a', 'Contacto A (A1/A2)', 'A1', 'A2'),
+      spstContactRepresentation('contact-b', 'Contacto B (B1/B2)', 'B1', 'B2'),
+    ]
+    return {
+      id: 'aero.relay.dpst',
+      code: 'REL-DPST',
+      name: 'Relé DPST aeronáutico',
+      referencePage: 57,
+      coils: [SINGLE_COIL],
+      contactGroups: [
+        { id: 'A', label: 'Grupo A', terminals: ['A1', 'A2'] },
+        { id: 'B', label: 'Grupo B', terminals: ['B1', 'B2'] },
+      ],
+      representations: reps,
+      record: buildRelayRecord('aero.relay.dpst', 'REL-DPST', 'Relé DPST aeronáutico', 57, reps[0].symbol, reps[0].ports),
+    }
+  })(),
+  (() => {
+    const reps = [coilRepresentation(), spdtContactRepresentation('contact-a', 'Contacto SPDT (A1/A2/A3)', 'A1', 'A2', 'A3')]
+    return {
+      id: 'aero.relay.spdt',
+      code: 'REL-SPDT',
+      name: 'Relé SPDT aeronáutico',
+      referencePage: 57,
+      coils: [SINGLE_COIL],
+      contactGroups: [{ id: 'A', label: 'Grupo A', terminals: ['A1', 'A2', 'A3'] }],
+      representations: reps,
+      record: buildRelayRecord('aero.relay.spdt', 'REL-SPDT', 'Relé SPDT aeronáutico', 57, reps[0].symbol, reps[0].ports),
+    }
+  })(),
+  (() => {
+    const reps = [
+      coilRepresentation(),
+      spdtContactRepresentation('contact-a', 'Contacto A (A1/A2/A3)', 'A1', 'A2', 'A3'),
+      spdtContactRepresentation('contact-b', 'Contacto B (B1/B2/B3)', 'B1', 'B2', 'B3'),
+    ]
+    return {
+      id: 'aero.relay.dpdt',
+      code: 'REL-DPDT',
+      name: 'Relé DPDT aeronáutico',
+      referencePage: 57,
+      coils: [SINGLE_COIL],
+      contactGroups: [
+        { id: 'A', label: 'Grupo A', terminals: ['A1', 'A2', 'A3'] },
+        { id: 'B', label: 'Grupo B', terminals: ['B1', 'B2', 'B3'] },
+      ],
+      representations: reps,
+      record: buildRelayRecord('aero.relay.dpdt', 'REL-DPDT', 'Relé DPDT aeronáutico', 57, reps[0].symbol, reps[0].ports),
+    }
+  })(),
+  (() => {
+    const reps: CompositeRepresentationTemplate[] = [
+      coilRepresentation(),
+      {
+        id: 'contact-heavy',
+        role: 'contact',
+        label: 'Contacto Heavy Duty (A1/A2)',
+        symbol: makeSymbol(CONTACT_CONTACTOR_PATH),
+        ports: [makePort('A1', 'A1', 0, 40), makePort('A2', 'A2', 90, 40)],
+      },
+    ]
+    return {
+      id: 'aero.relay.heavy-duty-contactor',
+      code: 'REL-HDC',
+      name: 'Contactor Heavy Duty aeronáutico',
+      referencePage: 57,
+      coils: [SINGLE_COIL],
+      contactGroups: [{ id: 'A', label: 'Contacto principal', terminals: ['A1', 'A2'] }],
+      representations: reps,
+      record: buildRelayRecord('aero.relay.heavy-duty-contactor', 'REL-HDC', 'Contactor Heavy Duty aeronáutico', 57, reps[0].symbol, reps[0].ports),
+    }
+  })(),
+  (() => {
+    const reps = [coilRepresentation(), spdtContactRepresentation('contact-a', 'Contacto A (A1/A2/A3)', 'A1', 'A2', 'A3')]
+    return {
+      id: 'aero.relay.electromechanical-x1x2-a1a2a3',
+      code: 'REL-EM-3',
+      name: 'Relé electromecánico (X1/X2, A1/A2/A3)',
+      referencePage: 58,
+      coils: [SINGLE_COIL],
+      contactGroups: [{ id: 'A', label: 'Grupo A', terminals: ['A1', 'A2', 'A3'] }],
+      representations: reps,
+      record: buildRelayRecord('aero.relay.electromechanical-x1x2-a1a2a3', 'REL-EM-3', 'Relé electromecánico (X1/X2, A1/A2/A3)', 58, reps[0].symbol, reps[0].ports),
+    }
+  })(),
+  (() => {
+    const reps = [
+      coilRepresentation(),
+      spdtContactRepresentation('contact-a', 'Contacto A (A1/A2/A3)', 'A1', 'A2', 'A3'),
+      spdtContactRepresentation('contact-b', 'Contacto B (B1/B2/B3)', 'B1', 'B2', 'B3'),
+      spdtContactRepresentation('contact-c', 'Contacto C (C1/C2/C3)', 'C1', 'C2', 'C3'),
+      spdtContactRepresentation('contact-d', 'Contacto D (D1/D2/D3)', 'D1', 'D2', 'D3'),
+    ]
+    return {
+      id: 'aero.relay.multipolar-4pdt',
+      code: 'REL-MP-4',
+      name: 'Relé multipolar 4 grupos (X1/X2, A–D)',
+      referencePage: 58,
+      coils: [SINGLE_COIL],
+      contactGroups: [
+        { id: 'A', label: 'Grupo A', terminals: ['A1', 'A2', 'A3'] },
+        { id: 'B', label: 'Grupo B', terminals: ['B1', 'B2', 'B3'] },
+        { id: 'C', label: 'Grupo C', terminals: ['C1', 'C2', 'C3'] },
+        { id: 'D', label: 'Grupo D', terminals: ['D1', 'D2', 'D3'] },
+      ],
+      representations: reps,
+      record: buildRelayRecord('aero.relay.multipolar-4pdt', 'REL-MP-4', 'Relé multipolar 4 grupos (X1/X2, A–D)', 58, reps[0].symbol, reps[0].ports),
+    }
+  })(),
+]
+
+export const BOEING_WDM_COIL_PATH =
+  'M 25 30 A 5 5 0 0 0 25 40 M 25 40 A 5 5 0 0 0 25 50 M 25 40 H 48 M 25 30 H 90 M 25 50 H 90'
+
+export const BOEING_WDM_COIL_MECHANICAL_ANCHOR = { x: 36, y: 40 } as const
+
+export function createBoeingWdmCoilRepresentation(options?: {
+  topLabel?: string
+  bottomLabel?: string
+}): CompositeRepresentationTemplate {
+  const topLabel = options?.topLabel ?? 'X1'
+  const bottomLabel = options?.bottomLabel ?? 'X2'
+  return {
+    id: 'coil',
+    role: 'coil',
+    label: `Bobina Boeing WDM (${topLabel}/${bottomLabel})`,
+    symbol: makeSymbol(BOEING_WDM_COIL_PATH, 90, 80),
+    ports: [makePort(topLabel, topLabel, 90, 30), makePort(bottomLabel, bottomLabel, 90, 50)],
+  }
+}
+
+function contactGroupName(index: number): string {
+  return index < 26 ? String.fromCharCode(65 + index) : `G${index + 1}`
+}
+
+export function createParametricWdmRelayModel(params: {
+  id: string
+  code: string
+  name: string
+  contactGroupCount: number
+  coilTopLabel?: string
+  coilBottomLabel?: string
+  validationStatus?: 'unvalidated'
+}): AeronauticalRelayModel {
+  const safeCount = Number.isFinite(params.contactGroupCount) ? params.contactGroupCount : 1
+  const count = Math.max(1, Math.floor(safeCount))
+  const coilRep = createBoeingWdmCoilRepresentation({
+    topLabel: params.coilTopLabel,
+    bottomLabel: params.coilBottomLabel,
+  })
+  const contactGroups: RelayContactGroupDefinition[] = []
+  const contactReps: CompositeRepresentationTemplate[] = []
+  for (let i = 0; i < count; i += 1) {
+    const group = contactGroupName(i)
+    const terminals = [`${group}1`, `${group}2`, `${group}3`] as const
+    contactGroups.push({ id: group, label: `Grupo ${group}`, terminals })
+    contactReps.push(
+      spdtContactRepresentation(
+        `contact-${group.toLowerCase()}`,
+        `Contacto ${group} (${terminals.join('/')})`,
+        terminals[0],
+        terminals[1],
+        terminals[2],
+      ),
+    )
+  }
+  const representations = [coilRep, ...contactReps]
+  const record = buildRelayRecord(params.id, params.code, params.name, 58, coilRep.symbol, coilRep.ports)
+  record.revisions[0].validation = {
+    graphics: 'draft',
+    connectivity: 'draft',
+    physics: 'unknown',
+    references: [
+      'Boeing WDM Bobina Opción A (90×80, anclaje mecánico (36, 40), puertos (90, 30) y (90, 50))',
+      `Estado documental: ${params.validationStatus ?? 'unvalidated'}`,
+    ],
+  }
+  return {
+    id: params.id,
+    code: params.code,
+    name: params.name,
+    referencePage: 58,
+    coils: [
+      {
+        id: 'coil-1',
+        kind: 'single',
+        terminals: [params.coilTopLabel ?? 'X1', params.coilBottomLabel ?? 'X2'],
+        functionalRelationToOtherCoils: 'unknown',
+        validationStatus: params.validationStatus ?? 'unvalidated',
+      },
+    ],
+    contactGroups,
+    representations,
+    record,
+  }
+}
+
+export const BOEING_WDM_RELAY_MODELS: readonly AeronauticalRelayModel[] = [
+  createParametricWdmRelayModel({
+    id: 'boeing.wdm.relay.k2',
+    code: 'WDM-K2',
+    name: 'Relé Boeing WDM K2 (1 grupo A)',
+    contactGroupCount: 1,
+    coilTopLabel: 'X1',
+    coilBottomLabel: 'X2',
+    validationStatus: 'unvalidated',
+  }),
+  createParametricWdmRelayModel({
+    id: 'boeing.wdm.relay.r352',
+    code: 'WDM-R352',
+    name: 'Relé Boeing WDM R352 (2 grupos A–B)',
+    contactGroupCount: 2,
+    coilTopLabel: 'X2',
+    coilBottomLabel: 'X1',
+    validationStatus: 'unvalidated',
+  }),
+  createParametricWdmRelayModel({
+    id: 'boeing.wdm.relay.r276',
+    code: 'WDM-R276',
+    name: 'Relé Boeing WDM R276 (4 grupos A–D)',
+    contactGroupCount: 4,
+    coilTopLabel: 'X1',
+    coilBottomLabel: 'X2',
+    validationStatus: 'unvalidated',
+  }),
+]
+
+export function createDoubleCoilRelayStructure(
+  id: string,
+  code: string,
+  name: string,
+  contactGroups: readonly RelayContactGroupDefinition[],
+): Omit<AeronauticalRelayModel, 'representations'> {
+  return {
+    id,
+    code,
+    name,
+    referencePage: 58,
+    coils: DOUBLE_COILS,
+    contactGroups,
+    record: buildRelayRecord(id, code, name, 58, makeSymbol(''), []),
+  }
+}
