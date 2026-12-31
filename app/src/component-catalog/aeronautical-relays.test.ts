@@ -238,6 +238,45 @@ describe('Biblioteca de relés aeronáuticos y componentes compuestos (Fase 2.1)
     expect(sixGroup.contactGroups.map((g) => g.id)).toEqual(['A', 'B', 'C', 'D', 'E', 'F'])
     expect(sixGroup.representations).toHaveLength(7)
 
+    const k2 = BOEING_WDM_RELAY_MODELS.find((m) => m.id === 'boeing.wdm.relay.k2')!
+    expect(k2.contactGroups.map((g) => g.id)).toEqual(['A'])
+    expect(k2.representations).toHaveLength(2)
+    expect(k2.representations[0].ports.map((p) => ({ id: p.id, x: p.x, y: p.y }))).toEqual([
+      { id: 'X1', x: 90, y: 30 },
+      { id: 'X2', x: 90, y: 50 },
+    ])
+    expect(
+      k2.representations[0].ports.some(
+        (p) => p.x === BOEING_WDM_COIL_MECHANICAL_ANCHOR.x && p.y === BOEING_WDM_COIL_MECHANICAL_ANCHOR.y,
+      ),
+    ).toBe(false)
+
+    const over26 = createParametricWdmRelayModel({
+      id: 'boeing.wdm.relay.over26',
+      code: 'WDM-27G',
+      name: 'Relé WDM 27 grupos',
+      contactGroupCount: 27,
+      validationStatus: 'pending',
+    })
+    expect(over26.contactGroups).toHaveLength(27)
+    expect(over26.contactGroups[26].id).toBe('G27')
+
+    const zeroGroup = createParametricWdmRelayModel({
+      id: 'boeing.wdm.relay.zero',
+      code: 'WDM-0',
+      name: 'Relé WDM 0',
+      contactGroupCount: 0,
+    })
+    expect(zeroGroup.contactGroups).toHaveLength(1)
+
+    const nanGroup = createParametricWdmRelayModel({
+      id: 'boeing.wdm.relay.nan',
+      code: 'WDM-NAN',
+      name: 'Relé WDM NaN',
+      contactGroupCount: Number.NaN,
+    })
+    expect(nanGroup.contactGroups).toHaveLength(1)
+
     expect(() =>
       assertValidCatalog({
         schemaVersion: 1,

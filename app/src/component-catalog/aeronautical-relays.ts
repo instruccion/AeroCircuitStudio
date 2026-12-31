@@ -333,7 +333,8 @@ export function createParametricWdmRelayModel(params: {
   coilBottomLabel?: string
   validationStatus?: 'pending' | 'unvalidated'
 }): AeronauticalRelayModel {
-  const count = Math.max(1, Math.floor(params.contactGroupCount))
+  const safeCount = Number.isFinite(params.contactGroupCount) ? params.contactGroupCount : 1
+  const count = Math.max(1, Math.floor(safeCount))
   const coilRep = createBoeingWdmCoilRepresentation({
     topLabel: params.coilTopLabel,
     bottomLabel: params.coilBottomLabel,
@@ -376,7 +377,7 @@ export function createParametricWdmRelayModel(params: {
         kind: 'single',
         terminals: [params.coilTopLabel ?? 'X1', params.coilBottomLabel ?? 'X2'],
         functionalRelationToOtherCoils: 'unknown',
-        validationStatus: 'unvalidated',
+        validationStatus: params.validationStatus === 'pending' ? 'unvalidated' : (params.validationStatus ?? 'unvalidated'),
       },
     ],
     contactGroups,

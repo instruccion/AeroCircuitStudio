@@ -2,7 +2,7 @@
 
 ## Fase 2.1 — Biblioteca de relés aeronáuticos y componentes compuestos (2026-12-29)
 
-- **Implementado (modelo y pruebas unitarias):** módulo `app/src/component-catalog/aeronautical-relays.ts` con los 7 modelos de relés de *SIMBOLOGÍA Y ESQUEMÁTICOS AERONÁUTICOS Rev.1* (págs. 57–58), soporte de datos para bobina simple (`X1/X2`) y doble (`X1/X2`, `Y1/Y2` con relación `unknown` y estado `unvalidated`), e integración de `deviceInstanceId`, `symbolUseId`, `representationRole` y `representationId` en `domain.ts` y `App.tsx`. Documentado en `docs/ADR-012-componentes-compuestos-y-reles.md`.
+- **Implementado (modelo, paleta CAD y pruebas):** módulo `app/src/component-catalog/aeronautical-relays.ts` con los 7 modelos de relés de *SIMBOLOGÍA Y ESQUEMÁTICOS AERONÁUTICOS Rev.1* (págs. 57–58), la bobina Boeing WDM Opción A (`BOEING_WDM_COIL_PATH`, anclaje mecánico `BOEING_WDM_COIL_MECHANICAL_ANCHOR` en `(36, 40)` sobre barra central lisa sin trazo vertical), `createParametricWdmRelayModel` para `N` grupos de contactos y modelos `K2`, `R352` y `R276` (`BOEING_WDM_RELAY_MODELS`), expuestos en `App.tsx` (`Eléctrica → Relés`) con `deviceInstanceId`, `symbolUseId`, `representationRole` y `representationId`. Documentado en `docs/ADR-012-componentes-compuestos-y-reles.md`.
 - **Pendiente de cierre Fase 2.1:** integración de los 7 modelos en la paleta/catálogo de la interfaz CAD, selector interactivo de representaciones compuestas (K2) en el inspector/cinta, prueba interactiva en navegador (crear K2, bobina + 3 contactos en 2 hojas, guardar/reabrir) y auditoría gráfica con capturas de los 7 modelos.
 
 ## Prioridad vigente

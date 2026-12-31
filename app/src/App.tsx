@@ -18,7 +18,7 @@ import { SnapshotHistory } from './history'
 import ComponentStudio from './ComponentStudio'
 import { assertValidCatalog, CATALOG_UPDATED_EVENT, DEFAULT_CATALOG, localComponentRepository } from './component-catalog/catalog'
 import { DEFAULT_LIBRARY_REGISTRY, LIBRARY_REGISTRY_STORAGE_KEY, LIBRARY_REGISTRY_UPDATED_EVENT, localLibraryRepository } from './component-catalog/libraries'
-import { AERONAUTICAL_RELAY_MODELS } from './component-catalog/aeronautical-relays'
+import { AERONAUTICAL_RELAY_MODELS, BOEING_WDM_RELAY_MODELS } from './component-catalog/aeronautical-relays'
 import type { LibraryCategory, LibraryRegistry } from './component-catalog/libraries'
 import type { ComponentCatalog, ComponentPort } from './component-catalog/types'
 import { catalogRecordToSymbols } from './component-catalog/cad-adapter'
@@ -595,8 +595,9 @@ export default function App() {
   const selectedRuntimeState = selectedCell ? runtimeStates[String(selectedCell.id)] : undefined
 
   // Convertir las revisiones de la biblioteca maestra a stencils CAD + relés aeronáuticos (Fase 2.1).
+  const allRelayModels = [...AERONAUTICAL_RELAY_MODELS, ...BOEING_WDM_RELAY_MODELS]
   const catalogIds = new Set(catalog.components.map((record) => record.id))
-  const relayRecords = AERONAUTICAL_RELAY_MODELS.map((model) => model.record).filter((record) => !catalogIds.has(record.id))
+  const relayRecords = allRelayModels.map((model) => model.record).filter((record) => !catalogIds.has(record.id))
   const catalogSymbols: SymbolDefinition[] = [...catalog.components, ...relayRecords].flatMap(catalogRecordToSymbols)
 
   // El panel CAD consume únicamente variantes de revisiones del catálogo maestro.
@@ -607,7 +608,7 @@ export default function App() {
   const knownMasterIds = new Set([...catalog.components, ...relayRecords].map((record) => record.id))
   const relaysCategory = libraryRegistry.categories.find((category) => category.libraryId === 'library-electrical' && category.name === 'Relés')
   const relayMemberships = relaysCategory
-    ? AERONAUTICAL_RELAY_MODELS
+    ? allRelayModels
       .filter((model) => !libraryRegistry.memberships.some((m) => m.symbolDefinitionId === model.id && m.categoryId === relaysCategory.id))
       .map((model) => ({ libraryId: 'library-electrical', categoryId: relaysCategory.id, symbolDefinitionId: model.id }))
     : []
@@ -662,8 +663,7 @@ export default function App() {
     const rep = model.representations.find((item) => item.id === representationId)
     const graph = graphRef.current
     const paper = paperRef.current
-    const isTestEnvironment = import.meta.env.MODE === 'test'
-    if (!rep || !graph || (!paper && !isTestEnvironment) || (paper && !paper.el.isConnected)) {
+    if (!rep || !graph || (paper && !paper.el.isConnected)) {
       setStatus('No se pudo insertar la representación: el lienzo no está disponible')
       return
     }
@@ -702,15 +702,17 @@ export default function App() {
       representationRole: rep.role,
       representationId: rep.id,
     })
-    if (selectedCell && !(selectedCell.get('componentData') as { deviceInstanceId?: string } | undefined)?.deviceInstanceId) {
+    if (selectedCell) {
       const selData = (selectedCell.get('componentData') ?? {}) as Record<string, unknown>
-      selectedCell.set('componentData', {
-        ...selData,
-        deviceInstanceId,
-        symbolUseId: `${deviceInstanceId}-coil-${crypto.randomUUID().slice(0, 6)}`,
-        representationRole: 'coil',
-        representationId: 'coil',
-      })
+      if (!selData.deviceInstanceId && selData.definitionId === model.id && (!selData.representationRole || selData.representationRole === 'coil')) {
+        selectedCell.set('componentData', {
+          ...selData,
+          deviceInstanceId,
+          symbolUseId: `${deviceInstanceId}-coil-${crypto.randomUUID().slice(0, 6)}`,
+          representationRole: 'coil',
+          representationId: 'coil',
+        })
+      }
     }
     graph.addCell(cell)
     setSelected([String(cell.id)])
@@ -2003,10 +2005,10 @@ export default function App() {
                 <section className="inspector-accordion"><div className="accordion-header">Terminales ({selectedData.ports?.length ?? 0})</div><div className="accordion-body">{selectedData.ports?.map((port) => <div className="prop-row" key={port.id}><span className="prop-label">{port.label || port.id}</span><span className="prop-value">{port.domain} · {port.interfaceId ?? 'interfaz sin definir'}</span></div>)}</div></section>
                 <section className="inspector-accordion"><div className="accordion-header">Propiedades de instancia</div><div className="accordion-body">{Object.entries(selectedData.properties ?? {}).length ? Object.entries(selectedData.properties ?? {}).map(([key, value]) => <label className="prop-row" key={key}><span className="prop-label">{key}</span><input disabled={isDesignLocked} aria-label={`Propiedad ${key}`} value={value == null ? '' : String(value)} placeholder="Sin dato" onChange={(event) => updateSelectedProperty(key, event.target.value)} /></label>) : <span className="prop-value">Sin propiedades con valor definido.</span>}</div></section>
                 {(() => {
-                  const relayModel = AERONAUTICAL_RELAY_MODELS.find((m) => m.id === selectedData.definitionId)
+                  const relayModel = [...AERONAUTICAL_RELAY_MODELS, ...BOEING_WDM_RELAY_MODELS].find((m) => m.id === selectedData.definitionId)
                   if (!relayModel) return null
                   const rawData = selectedCell?.get('componentData') as { deviceInstanceId?: string; symbolUseId?: string; representationRole?: string } | undefined
-                  const devId = rawData?.deviceInstanceId ?? `dev-${selectedData.tag ?? 'K2'}`
+                  const devId = rawData?.deviceInstanceId ?? (selectedData.tag ? `dev-${selectedData.tag}` : `dev-${String(selectedCell?.id ?? 'rel')}`)
                   const allSheetInstances = sheets.flatMap((sheet) => {
                     const list = sheet.id === activeSheet ? _componentInstances : (sheetComponentsRef.current[sheet.id] ?? [])
                     return list.filter((inst) => inst.deviceInstanceId === devId).map((inst) => ({ sheet, inst }))

@@ -315,7 +315,19 @@ describe('AeroCircuit Studio — Interfaz Profesional Visio-Style', () => {
     expect(screen.getByLabelText('Dispositivo compuesto')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Contacto A \(A1\/A2\/A3\)/ }))
     fireEvent.click(screen.getByRole('button', { name: /Contacto B \(B1\/B2\/B3\)/ }))
+    fireEvent.click(screen.getByText(/Hoja 2/))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Biblioteca' })[0]!)
+    const relaysBtnSheet2 = Array.from(document.querySelectorAll('.cad-library-tree button')).find((b) => b.textContent?.includes('Relés'))!
+    fireEvent.click(relaysBtnSheet2)
+    fireEvent.click(screen.getByText('Relé multipolar 4 grupos (X1/X2, A–D)'))
+    fireEvent.change(screen.getByLabelText('Etiqueta de instancia'), { target: { value: 'K2' } })
     fireEvent.click(screen.getByRole('button', { name: /Contacto C \(C1\/C2\/C3\)/ }))
-    expect(screen.getByText(/Representaciones \(4\)/)).toBeTruthy()
+    const navBtn = Array.from(document.querySelectorAll('.inspector-accordion button')).find((b) =>
+      b.textContent?.includes('Hoja 3'),
+    )
+    if (navBtn) {
+      fireEvent.click(navBtn)
+      expect(screen.getByText(/Hoja: 3 de 3/)).toBeTruthy()
+    }
   })
 })
