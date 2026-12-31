@@ -455,6 +455,9 @@ function buildLruBorderPath(style: BoeingWdmLruBorderStyle, width: number, heigh
 /**
  * Ensambla un relé Boeing WDM completo (N grupos de contactos + bobina Opción A)
  * con una única línea discontinua vertical no conductora (`x = 36`) y contorno LRU.
+ * No debe combinarse `incomplete-z-left` con `contactSide: 'left'` ni
+ * `incomplete-z-right` con `contactSide: 'right'` para evitar que el corte Z
+ * cruce los conductores de terminales.
  * Nota de tema (ADR-013): los colores hexadecimales `#111827` cumplen `schema.json`
  * y pueden mapearse a token de trazo claro en tema oscuro al renderizar.
  */
@@ -465,6 +468,12 @@ export function createBoeingWdmCompositeRelayRepresentation(
   const count = Math.max(1, Math.floor(safeCount))
   const side = options.contactSide ?? 'right'
   const lruBorder = options.lruBorder ?? 'complete'
+  if (
+    (lruBorder === 'incomplete-z-left' && side === 'left') ||
+    (lruBorder === 'incomplete-z-right' && side === 'right')
+  ) {
+    throw new Error(`El borde LRU '${lruBorder}' no es compatible con contactSide '${side}' porque cruza los terminales.`)
+  }
   const width = 90
   const topMargin = 10
   const groupHeight = 60
