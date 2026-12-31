@@ -5,8 +5,10 @@ import {
   BOEING_WDM_COIL_MECHANICAL_ANCHOR,
   BOEING_WDM_COIL_PATH,
   BOEING_WDM_RELAY_MODELS,
+  createBoeingWdmContactGroupRepresentation,
   createDoubleCoilRelayStructure,
   createParametricWdmRelayModel,
+  getBoeingWdmContactGroupMechanicalAnchor,
 } from './aeronautical-relays'
 import { assertValidCatalog } from './catalog'
 import {
@@ -282,6 +284,97 @@ describe('Biblioteca de relés aeronáuticos y componentes compuestos (Fase 2.1)
         schemaVersion: 1,
         catalogId: 'boeing-wdm-test',
         components: BOEING_WDM_RELAY_MODELS.map((m) => m.record),
+      }),
+    ).not.toThrow()
+  })
+
+  it('genera grupos de contactos SPDT Boeing WDM (90x60) para side left y right con anclaje mecánico fuera de ports', () => {
+    const rightGroup = createBoeingWdmContactGroupRepresentation({
+      groupId: 'A',
+      side: 'right',
+      pinLabels: { rest: 'A3', common: 'A2', energized: 'A1' },
+    })
+    expect(rightGroup.symbol.width).toBe(90)
+    expect(rightGroup.symbol.height).toBe(60)
+    expect(rightGroup.mechanicalAnchor).toEqual(getBoeingWdmContactGroupMechanicalAnchor('right'))
+    expect(rightGroup.ports.map((p) => ({ id: p.id, x: p.x, y: p.y }))).toEqual([
+      { id: 'A3', x: 90, y: 14 },
+      { id: 'A2', x: 90, y: 30 },
+      { id: 'A1', x: 90, y: 46 },
+    ])
+    expect(
+      rightGroup.ports.some(
+        (p) => p.x === rightGroup.mechanicalAnchor.x && p.y === rightGroup.mechanicalAnchor.y,
+      ),
+    ).toBe(false)
+
+    const leftGroup = createBoeingWdmContactGroupRepresentation({
+      groupId: 'B',
+      side: 'left',
+      pinLabels: { rest: 'B3', common: 'B2', energized: 'B1' },
+    })
+    expect(leftGroup.symbol.width).toBe(90)
+    expect(leftGroup.symbol.height).toBe(60)
+    expect(leftGroup.mechanicalAnchor).toEqual(getBoeingWdmContactGroupMechanicalAnchor('left'))
+    expect(leftGroup.ports.map((p) => ({ id: p.id, x: p.x, y: p.y }))).toEqual([
+      { id: 'B3', x: 0, y: 14 },
+      { id: 'B2', x: 0, y: 30 },
+      { id: 'B1', x: 0, y: 46 },
+    ])
+    expect(
+      leftGroup.ports.some(
+        (p) => p.x === leftGroup.mechanicalAnchor.x && p.y === leftGroup.mechanicalAnchor.y,
+      ),
+    ).toBe(false)
+
+    expect(rightGroup.symbol.primitives).toHaveLength(1)
+    expect(rightGroup.symbol.primitives[0].points).toEqual([34, 46, 42, 46, 38, 39])
+    expect(rightGroup.symbol.primitives[0].stroke?.fill).toBe('#111827')
+    expect(rightGroup.symbol.primitives[0].stroke?.fillOpacity).toBe(1)
+
+    expect(leftGroup.symbol.primitives).toHaveLength(1)
+    expect(leftGroup.symbol.primitives[0].points).toEqual([48, 46, 56, 46, 52, 39])
+    expect(leftGroup.symbol.primitives[0].stroke?.fill).toBe('#111827')
+
+    const leftModel = createParametricWdmRelayModel({
+      id: 'boeing.wdm.relay.left-side',
+      code: 'WDM-LEFT',
+      name: 'Relé WDM izquierda',
+      contactGroupCount: 2,
+      contactSide: 'left',
+    })
+    expect(leftModel.representations[1].ports.every((p) => p.x === 0)).toBe(true)
+
+    expect(() =>
+      assertValidCatalog({
+        schemaVersion: 1,
+        catalogId: 'boeing-wdm-contacts-test',
+        components: [
+          {
+            id: 'boeing.wdm.contact.right',
+            currentRevisionId: 'boeing.wdm.contact.right@0.1.0',
+            revisions: [
+              {
+                ...BOEING_WDM_RELAY_MODELS[0].record.revisions[0],
+                revisionId: 'boeing.wdm.contact.right@0.1.0',
+                symbol: rightGroup.symbol,
+                ports: rightGroup.ports,
+              },
+            ],
+          },
+          {
+            id: 'boeing.wdm.contact.left',
+            currentRevisionId: 'boeing.wdm.contact.left@0.1.0',
+            revisions: [
+              {
+                ...BOEING_WDM_RELAY_MODELS[0].record.revisions[0],
+                revisionId: 'boeing.wdm.contact.left@0.1.0',
+                symbol: leftGroup.symbol,
+                ports: leftGroup.ports,
+              },
+            ],
+          },
+        ],
       }),
     ).not.toThrow()
   })

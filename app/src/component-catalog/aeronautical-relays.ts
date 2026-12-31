@@ -324,6 +324,79 @@ function contactGroupName(index: number): string {
   return index < 26 ? String.fromCharCode(65 + index) : `G${index + 1}`
 }
 
+export interface BoeingWdmContactGroupOptions {
+  groupId?: string
+  side?: 'left' | 'right'
+  pinLabels?: {
+    rest?: string
+    common?: string
+    energized?: string
+  }
+}
+
+export interface BoeingWdmContactGroupTemplate extends CompositeRepresentationTemplate {
+  mechanicalAnchor: { x: number; y: number }
+  side: 'left' | 'right'
+}
+
+/**
+ * Anclaje mecánico sobre el centro de la cuchilla (`y = 22`).
+ * Nota de trazado: la línea discontinua de acoplamiento parte desde la bobina
+ * en `x = 36` (`BOEING_WDM_COIL_MECHANICAL_ANCHOR`) hacia el centro de la cuchilla
+ * del grupo (`x = 31` en `side: 'right'` con offset de `-5`, o `x = 59` en `side: 'left'`).
+ */
+export function getBoeingWdmContactGroupMechanicalAnchor(side: 'left' | 'right' = 'right'): { x: number; y: number } {
+  return side === 'left' ? { x: 59, y: 22 } : { x: 31, y: 22 }
+}
+
+export function createBoeingWdmContactGroupRepresentation(
+  options?: BoeingWdmContactGroupOptions,
+): BoeingWdmContactGroupTemplate {
+  const groupId = options?.groupId ?? 'A'
+  const side = options?.side ?? 'right'
+  const restLabel = options?.pinLabels?.rest ?? `${groupId}3`
+  const commonLabel = options?.pinLabels?.common ?? `${groupId}2`
+  const energizedLabel = options?.pinLabels?.energized ?? `${groupId}1`
+  const portX = side === 'left' ? 0 : 90
+  const path =
+    side === 'left'
+      ? 'M 0 14 H 48 M 56 14 A 4 4 0 1 0 48 14 A 4 4 0 1 0 56 14 M 0 30 H 64 M 72 30 A 4 4 0 1 0 64 30 A 4 4 0 1 0 72 30 M 64.8 27.6 L 52 18 M 0 46 H 48'
+      : 'M 42 14 H 90 M 42 14 A 4 4 0 1 0 34 14 A 4 4 0 1 0 42 14 M 26 30 H 90 M 26 30 A 4 4 0 1 0 18 30 A 4 4 0 1 0 26 30 M 25.2 27.6 L 38 18 M 42 46 H 90'
+  const trianglePoints = side === 'left' ? [48, 46, 56, 46, 52, 39] : [34, 46, 42, 46, 38, 39]
+  const symbol = makeSymbol(path, 90, 60)
+  symbol.primitives = [
+    {
+      id: `${groupId.toLowerCase()}-energized-triangle`,
+      type: 'polyline',
+      points: trianglePoints,
+      closed: true,
+      stroke: {
+        width: 1.5,
+        color: '#111827',
+        dash: 'solid',
+        lineCap: 'round',
+        lineJoin: 'round',
+        fill: '#111827',
+        fillOpacity: 1,
+      },
+    },
+  ]
+
+  return {
+    id: `contact-${groupId.toLowerCase()}`,
+    role: 'contact',
+    label: `Contacto ${groupId} (${energizedLabel}/${commonLabel}/${restLabel})`,
+    side,
+    mechanicalAnchor: getBoeingWdmContactGroupMechanicalAnchor(side),
+    symbol,
+    ports: [
+      makePort(restLabel, restLabel, portX, 14),
+      makePort(commonLabel, commonLabel, portX, 30),
+      makePort(energizedLabel, energizedLabel, portX, 46),
+    ],
+  }
+}
+
 export function createParametricWdmRelayModel(params: {
   id: string
   code: string
@@ -331,6 +404,7 @@ export function createParametricWdmRelayModel(params: {
   contactGroupCount: number
   coilTopLabel?: string
   coilBottomLabel?: string
+  contactSide?: 'left' | 'right'
   validationStatus?: 'unvalidated'
 }): AeronauticalRelayModel {
   const safeCount = Number.isFinite(params.contactGroupCount) ? params.contactGroupCount : 1
@@ -346,13 +420,11 @@ export function createParametricWdmRelayModel(params: {
     const terminals = [`${group}1`, `${group}2`, `${group}3`] as const
     contactGroups.push({ id: group, label: `Grupo ${group}`, terminals })
     contactReps.push(
-      spdtContactRepresentation(
-        `contact-${group.toLowerCase()}`,
-        `Contacto ${group} (${terminals.join('/')})`,
-        terminals[0],
-        terminals[1],
-        terminals[2],
-      ),
+      createBoeingWdmContactGroupRepresentation({
+        groupId: group,
+        side: params.contactSide ?? 'right',
+        pinLabels: { energized: terminals[0], common: terminals[1], rest: terminals[2] },
+      }),
     )
   }
   const representations = [coilRep, ...contactReps]
