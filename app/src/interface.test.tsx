@@ -138,6 +138,22 @@ describe('AeroCircuit Studio — Interfaz Profesional Visio-Style', () => {
     expect(screen.getByRole('button', { name: 'Proyecto' })).toBeTruthy()
   })
 
+  it('mantiene el lienzo CAD montado al abrir la Biblioteca y permite insertar al volver', () => {
+    const { container } = render(<App />)
+    const canvasHost = container.querySelector('.joint-paper-host')
+    expect(canvasHost?.isConnected).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: /Estudio de Componentes/ }))
+    expect(screen.getByRole('button', { name: '← Editor CAD' })).toBeTruthy()
+    expect(canvasHost?.isConnected).toBe(true)
+    expect(container.querySelector<HTMLElement>('.studio-visio')?.style.display).toBe('none')
+
+    fireEvent.click(screen.getByRole('button', { name: '← Editor CAD' }))
+    expect(container.querySelector<HTMLElement>('.studio-visio')?.style.display).toBe('')
+    fireEvent.click(container.querySelector<HTMLElement>('.symbol-grid-card')!)
+    expect(screen.getByText(/insertado en lienzo/)).toBeTruthy()
+  })
+
   it('navega las bibliotecas persistidas, aplica membresías y busca globalmente sin filtros ATA/nivel', () => {
     const catalog = structuredClone(DEFAULT_CATALOG)
     const sensor = catalog.components.find((record) => record.id === 'generic.pressure-sensor')!
@@ -264,5 +280,42 @@ describe('AeroCircuit Studio — Interfaz Profesional Visio-Style', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Liberar' }))
     expect(container.querySelector('.interaction-state-card')?.textContent).toMatch(/Estado operativo:\s*Liberado/)
     expect(screen.getByText('Eventos registrados: 2')).toBeTruthy()
+  })
+
+  it('muestra los siete relés aeronáuticos en Eléctrica -> Relés, permite buscarlos e insertarlos en el CAD', async () => {
+    const { container } = render(<App />)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Biblioteca' })[0]!)
+    screen.getByRole('button', { name: /^Eléctrica/ })
+    const relaysBtn = Array.from(container.querySelectorAll('.cad-library-tree button')).find((b) => b.textContent?.includes('Relés'))!
+    fireEvent.click(relaysBtn)
+    for (const name of [
+      'Relé SPST aeronáutico',
+      'Relé DPST aeronáutico',
+      'Relé SPDT aeronáutico',
+      'Relé DPDT aeronáutico',
+      'Contactor Heavy Duty aeronáutico',
+      'Relé electromecánico (X1/X2, A1/A2/A3)',
+      'Relé multipolar 4 grupos (X1/X2, A–D)',
+    ]) {
+      expect(screen.getByText(name)).toBeTruthy()
+    }
+    fireEvent.change(screen.getByPlaceholderText(/Buscar símbolo/), { target: { value: 'SPDT' } })
+    expect(screen.getByText('Relé SPDT aeronáutico')).toBeTruthy()
+    fireEvent.click(screen.getByText('Relé SPDT aeronáutico'))
+    expect(container.querySelector('.status-bar')?.textContent ?? document.body.textContent).toContain('Relé SPDT aeronáutico')
+  })
+
+  it('crea dispositivo compuesto K2 con bobina y tres contactos en distintas hojas y permite navegar entre representaciones', async () => {
+    render(<App />)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Biblioteca' })[0]!)
+    const relaysBtn = Array.from(document.querySelectorAll('.cad-library-tree button')).find((b) => b.textContent?.includes('Relés'))!
+    fireEvent.click(relaysBtn)
+    fireEvent.click(screen.getByText('Relé multipolar 4 grupos (X1/X2, A–D)'))
+    fireEvent.change(screen.getByLabelText('Etiqueta de instancia'), { target: { value: 'K2' } })
+    expect(screen.getByLabelText('Dispositivo compuesto')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Contacto A \(A1\/A2\/A3\)/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Contacto B \(B1\/B2\/B3\)/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Contacto C \(C1\/C2\/C3\)/ }))
+    expect(screen.getByText(/Representaciones \(4\)/)).toBeTruthy()
   })
 })

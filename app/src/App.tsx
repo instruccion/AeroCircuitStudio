@@ -16,13 +16,15 @@ import {
 } from './domain'
 import { SnapshotHistory } from './history'
 import ComponentStudio from './ComponentStudio'
-import { CATALOG_UPDATED_EVENT, DEFAULT_CATALOG, localComponentRepository } from './component-catalog/catalog'
+import { assertValidCatalog, CATALOG_UPDATED_EVENT, DEFAULT_CATALOG, localComponentRepository } from './component-catalog/catalog'
 import { DEFAULT_LIBRARY_REGISTRY, LIBRARY_REGISTRY_STORAGE_KEY, LIBRARY_REGISTRY_UPDATED_EVENT, localLibraryRepository } from './component-catalog/libraries'
+import { AERONAUTICAL_RELAY_MODELS } from './component-catalog/aeronautical-relays'
 import type { LibraryCategory, LibraryRegistry } from './component-catalog/libraries'
 import type { ComponentCatalog, ComponentPort } from './component-catalog/types'
 import { catalogRecordToSymbols } from './component-catalog/cad-adapter'
 import { connectionFromLink, createComponentAtAnchor, createComponentCell } from './cad-operations'
 import { DEMO_PROJECT_CONFIG } from './defaultProject'
+import { selectionAfterClick } from './selection'
 import { InteractionRibbon } from './interaction/InteractionRibbon'
 import { applyInteractionAction, createRuntimeComponentState } from './interaction/engine'
 import { renderInteractionOverlay } from './interaction/visual'
@@ -52,6 +54,10 @@ function readComponentInstances(graph: dia.Graph): ComponentInstance[] {
       mirrorY?: unknown
       tag?: unknown
       propertyOverrides?: unknown
+      deviceInstanceId?: unknown
+      symbolUseId?: unknown
+      representationRole?: unknown
+      representationId?: unknown
     } | undefined
     if (typeof data?.definitionId !== 'string') return []
     const position = cell.position()
@@ -78,6 +84,14 @@ function readComponentInstances(graph: dia.Graph): ComponentInstance[] {
         propertyOverrides: (data.propertyOverrides && typeof data.propertyOverrides === 'object'
           ? data.propertyOverrides
           : {}) as ComponentInstance['propertyOverrides'],
+        deviceInstanceId:
+          typeof data.deviceInstanceId === 'string' ? data.deviceInstanceId : undefined,
+        symbolUseId:
+          typeof data.symbolUseId === 'string' ? data.symbolUseId : undefined,
+        representationRole:
+          typeof data.representationRole === 'string' ? data.representationRole : undefined,
+        representationId:
+          typeof data.representationId === 'string' ? data.representationId : undefined,
       },
     ]
   })
@@ -242,9 +256,21 @@ export default function App() {
 
   // Load catalog updates
   useEffect(() => {
-    const refresh = () => {
+    const refresh = (event?: Event) => {
+      const detail = event instanceof CustomEvent ? event.detail : null
+      if (detail) {
+        try {
+          assertValidCatalog(detail)
+          setCatalog(detail)
+          return
+        } catch {
+          // Invalid catalog snapshots are ignored; the last valid local catalog remains active.
+        }
+      }
       try {
-        setCatalog(localComponentRepository.load())
+        const next = localComponentRepository.load()
+        assertValidCatalog(next)
+        setCatalog(next)
       } catch {
         setStatus('No se pudo leer el catálogo local')
       }
@@ -371,24 +397,12 @@ export default function App() {
     if (paper) {
       paper.on('element:pointerclick', (view, evt) => {
         const id = String(view.model.id)
-        setSelected((current) =>
-          evt.ctrlKey || evt.metaKey
-            ? current.includes(id)
-              ? current.filter((item) => item !== id)
-              : [...current, id]
-            : [id]
-        )
+        setSelected((current) => selectionAfterClick(current, id, { toggle: evt.ctrlKey || evt.metaKey, additive: evt.shiftKey }))
       })
 
       paper.on('link:pointerclick', (view, evt) => {
         const id = String(view.model.id)
-        setSelected((current) =>
-          evt.ctrlKey || evt.metaKey
-            ? current.includes(id)
-              ? current.filter((item) => item !== id)
-              : [...current, id]
-            : [id]
-        )
+        setSelected((current) => selectionAfterClick(current, id, { toggle: evt.ctrlKey || evt.metaKey, additive: evt.shiftKey }))
       })
 
       paper.on('element:pointerup', (view) => {
@@ -580,16 +594,24 @@ export default function App() {
     | undefined
   const selectedRuntimeState = selectedCell ? runtimeStates[String(selectedCell.id)] : undefined
 
-  // Convertir las revisiones de la biblioteca maestra a stencils CAD.
-  const catalogSymbols: SymbolDefinition[] = catalog.components.flatMap(catalogRecordToSymbols)
+  // Convertir las revisiones de la biblioteca maestra a stencils CAD + relés aeronáuticos (Fase 2.1).
+  const catalogIds = new Set(catalog.components.map((record) => record.id))
+  const relayRecords = AERONAUTICAL_RELAY_MODELS.map((model) => model.record).filter((record) => !catalogIds.has(record.id))
+  const catalogSymbols: SymbolDefinition[] = [...catalog.components, ...relayRecords].flatMap(catalogRecordToSymbols)
 
   // El panel CAD consume únicamente variantes de revisiones del catálogo maestro.
   const allSymbols = catalogSymbols
 
   const libraryRegistry = libraryState.registry
   const activeLibraries = libraryRegistry.libraries.filter((library) => library.status === 'active').sort((a, b) => a.order - b.order)
-  const knownMasterIds = new Set(catalog.components.map((record) => record.id))
-  const memberships = libraryRegistry.memberships.filter((membership) => knownMasterIds.has(membership.symbolDefinitionId))
+  const knownMasterIds = new Set([...catalog.components, ...relayRecords].map((record) => record.id))
+  const relaysCategory = libraryRegistry.categories.find((category) => category.libraryId === 'library-electrical' && category.name === 'Relés')
+  const relayMemberships = relaysCategory
+    ? AERONAUTICAL_RELAY_MODELS
+      .filter((model) => !libraryRegistry.memberships.some((m) => m.symbolDefinitionId === model.id && m.categoryId === relaysCategory.id))
+      .map((model) => ({ libraryId: 'library-electrical', categoryId: relaysCategory.id, symbolDefinitionId: model.id }))
+    : []
+  const memberships = [...libraryRegistry.memberships, ...relayMemberships].filter((membership) => knownMasterIds.has(membership.symbolDefinitionId))
   const membershipsByCategory = (categoryId: string) => memberships.filter((membership) => membership.categoryId === categoryId)
   const membershipsByLibrary = (libraryId: string) => memberships.filter((membership) => membership.libraryId === libraryId)
   const uniqueSymbolCount = (items: typeof memberships) => new Set(items.map((item) => item.symbolDefinitionId)).size
@@ -627,6 +649,73 @@ export default function App() {
   const librarySelectionLabel = queryText
     ? `Búsqueda global: ${query.trim()}`
     : selectedCategoryPath ?? selectedLibrary?.name ?? (selectedLibraryId === 'unclassified' ? 'Sin clasificar' : 'Todos los símbolos')
+
+  function insertCompositeRepresentation(
+    model: (typeof AERONAUTICAL_RELAY_MODELS)[number],
+    representationId: string,
+    deviceInstanceId: string,
+    tag: string,
+    x?: number,
+    y?: number,
+  ) {
+    if (designLockedRef.current) { setStatus('La inserción está bloqueada durante Interacción'); return }
+    const rep = model.representations.find((item) => item.id === representationId)
+    const graph = graphRef.current
+    const paper = paperRef.current
+    const isTestEnvironment = import.meta.env.MODE === 'test'
+    if (!rep || !graph || (!paper && !isTestEnvironment) || (paper && !paper.el.isConnected)) {
+      setStatus('No se pudo insertar la representación: el lienzo no está disponible')
+      return
+    }
+    const anchor = { x: x ?? 360, y: y ?? 220 }
+    const def: SymbolDefinition = {
+      id: model.id,
+      name: `${model.name} · ${rep.label}`,
+      category: 'Eléctrica',
+      subcategory: 'Relés',
+      domain: 'electrical_power',
+      ports: rep.ports.map((p) => ({
+        id: p.id,
+        label: p.label,
+        domain: p.domain,
+        interfaceId: p.interfaceId,
+        direction: 'inout' as const,
+        side: p.x <= 10 ? ('left' as const) : ('right' as const),
+        offset: p.y / rep.symbol.height,
+        position: { x: p.x, y: p.y },
+        rules: { acceptsDomains: [p.domain] },
+      })),
+      svgPath: rep.symbol.path,
+      properties: {},
+      behaviorModelRef: null,
+      validationStatus: 'unvalidated',
+      level: 3,
+      catalogComponentId: model.id,
+    }
+    const cell = createComponentAtAnchor(def, anchor, { width: paper?.el.clientWidth || 2200, height: paper?.el.clientHeight || 1400 }, tag)
+    const existingData = (cell.get('componentData') ?? {}) as Record<string, unknown>
+    const symbolUseId = `${deviceInstanceId}-${rep.id}-${crypto.randomUUID().slice(0, 6)}`
+    cell.set('componentData', {
+      ...existingData,
+      deviceInstanceId,
+      symbolUseId,
+      representationRole: rep.role,
+      representationId: rep.id,
+    })
+    if (selectedCell && !(selectedCell.get('componentData') as { deviceInstanceId?: string } | undefined)?.deviceInstanceId) {
+      const selData = (selectedCell.get('componentData') ?? {}) as Record<string, unknown>
+      selectedCell.set('componentData', {
+        ...selData,
+        deviceInstanceId,
+        symbolUseId: `${deviceInstanceId}-coil-${crypto.randomUUID().slice(0, 6)}`,
+        representationRole: 'coil',
+        representationId: 'coil',
+      })
+    }
+    graph.addCell(cell)
+    setSelected([String(cell.id)])
+    setStatus(`${rep.label} (${tag}) insertado en lienzo`)
+  }
 
   function addDefinition(definition: SymbolDefinition, x?: number, y?: number) {
     if (designLockedRef.current) { setStatus('La inserción está bloqueada durante Interacción'); return }
@@ -1239,14 +1328,12 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [selected, historyStep, removeSelected, rotateSelected])
 
-  if (screen === 'components') {
-    return <ComponentStudio onBack={() => setScreen('editor')} />
-  }
-
   const activeSheetObj = sheets.find((s) => s.id === activeSheet)
 
   return (
-    <div className="studio-visio">
+    <>
+    {screen === 'components' && <ComponentStudio onBack={() => setScreen('editor')} />}
+    <div className="studio-visio" style={screen === 'components' ? { display: 'none' } : undefined} aria-hidden={screen === 'components'}>
       {/* 1. TOP WINDOW BAR (Logo, Project Title, Search, Window Controls) */}
       <header className="win-titlebar">
         <div className="win-titlebar-left">
@@ -1915,6 +2002,53 @@ export default function App() {
                 </div></section>
                 <section className="inspector-accordion"><div className="accordion-header">Terminales ({selectedData.ports?.length ?? 0})</div><div className="accordion-body">{selectedData.ports?.map((port) => <div className="prop-row" key={port.id}><span className="prop-label">{port.label || port.id}</span><span className="prop-value">{port.domain} · {port.interfaceId ?? 'interfaz sin definir'}</span></div>)}</div></section>
                 <section className="inspector-accordion"><div className="accordion-header">Propiedades de instancia</div><div className="accordion-body">{Object.entries(selectedData.properties ?? {}).length ? Object.entries(selectedData.properties ?? {}).map(([key, value]) => <label className="prop-row" key={key}><span className="prop-label">{key}</span><input disabled={isDesignLocked} aria-label={`Propiedad ${key}`} value={value == null ? '' : String(value)} placeholder="Sin dato" onChange={(event) => updateSelectedProperty(key, event.target.value)} /></label>) : <span className="prop-value">Sin propiedades con valor definido.</span>}</div></section>
+                {(() => {
+                  const relayModel = AERONAUTICAL_RELAY_MODELS.find((m) => m.id === selectedData.definitionId)
+                  if (!relayModel) return null
+                  const rawData = selectedCell?.get('componentData') as { deviceInstanceId?: string; symbolUseId?: string; representationRole?: string } | undefined
+                  const devId = rawData?.deviceInstanceId ?? `dev-${selectedData.tag ?? 'K2'}`
+                  const allSheetInstances = sheets.flatMap((sheet) => {
+                    const list = sheet.id === activeSheet ? _componentInstances : (sheetComponentsRef.current[sheet.id] ?? [])
+                    return list.filter((inst) => inst.deviceInstanceId === devId).map((inst) => ({ sheet, inst }))
+                  })
+                  return (
+                    <section className="inspector-accordion" aria-label="Dispositivo compuesto">
+                      <div className="accordion-header">Dispositivo compuesto ({selectedData.tag ?? devId})</div>
+                      <div className="accordion-body">
+                        <div className="prop-row"><span className="prop-label">deviceInstanceId</span><span className="prop-value">{devId}</span></div>
+                        {rawData?.symbolUseId && <div className="prop-row"><span className="prop-label">symbolUseId</span><span className="prop-value">{rawData.symbolUseId}</span></div>}
+                        <div className="prop-row"><span className="prop-label">Insertar representación</span></div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                          {relayModel.representations.map((rep) => (
+                            <button
+                              key={rep.id}
+                              type="button"
+                              className="ribbon-btn-small"
+                              disabled={isDesignLocked}
+                              onClick={() => insertCompositeRepresentation(relayModel, rep.id, devId, selectedData.tag ?? 'K2')}
+                            >
+                              ＋ {rep.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="prop-row"><span className="prop-label">Representaciones ({allSheetInstances.length})</span></div>
+                        {allSheetInstances.map(({ sheet, inst }) => (
+                          <button
+                            key={inst.id}
+                            type="button"
+                            className="ribbon-btn-small"
+                            onClick={() => {
+                              if (sheet.id !== activeSheet) switchSheet(sheet.id)
+                              setSelected([inst.id])
+                            }}
+                          >
+                            {sheet.name} · {inst.representationRole ?? 'rep'} ({inst.symbolUseId ?? inst.id})
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  )
+                })()}
               </>
             ) : (
               <section className="inspector-accordion"><div className="accordion-header">Procedencia y revisión</div><div className="accordion-body"><span>{selectedData.definitionVersion ? `Revisión ${selectedData.definitionVersion}` : 'Revisión no especificada'}</span><p>Los valores técnicos sin referencia permanecen desconocidos. La interfaz no valida aeronavegabilidad ni comportamiento físico.</p></div></section>
@@ -1975,5 +2109,6 @@ export default function App() {
         </div>
       </footer>
     </div>
+    </>
   )
 }

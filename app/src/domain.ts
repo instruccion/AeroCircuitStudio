@@ -54,6 +54,18 @@ export interface ComponentInstance {
   symbolVariantId?: string
   mirrorX?: boolean
   mirrorY?: boolean
+  deviceInstanceId?: string
+  symbolUseId?: string
+  representationRole?: string
+  representationId?: string
+}
+
+export function findRelatedDeviceInstances(
+  instances: readonly ComponentInstance[],
+  deviceInstanceId?: string,
+): ComponentInstance[] {
+  if (!deviceInstanceId) return []
+  return instances.filter((item) => item.deviceInstanceId === deviceInstanceId)
 }
 
 export interface PortEndpoint { elementId: string; portId: string }
