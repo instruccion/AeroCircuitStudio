@@ -1,16 +1,43 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import ComponentStudio from './ComponentStudio'
-import { CATALOG_STORAGE_KEY, currentRevision, localComponentRepository } from './component-catalog/catalog'
-import { DEFAULT_LIBRARY_REGISTRY, LIBRARY_REGISTRY_STORAGE_KEY, localLibraryRepository } from './component-catalog/libraries'
-import { COMPONENT_LAB_STORAGE_KEY } from './component-lab/lab'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-beforeEach(() => localStorage.clear())
-afterEach(() => { cleanup(); localStorage.clear() })
+vi.setConfig({ testTimeout: 25000 })
+import ComponentStudio from './ComponentStudio'
+import { CATALOG_STORAGE_KEY, currentRevision, DEFAULT_CATALOG, localComponentRepository } from './component-catalog/catalog'
+import { LIBRARY_REGISTRY_STORAGE_KEY } from './component-catalog/libraries'
+import { COMPONENT_LAB_STORAGE_KEY } from './component-lab/lab'
+import { createEmptyTechnicalLibrarySnapshot } from './component-catalog/file-library-repository'
+import { createTestFileRepositorySession } from './component-catalog/test-file-repository'
+
+async function renderStudio(existingSession?: ReturnType<typeof createTestFileRepositorySession>) {
+  const session = existingSession ?? createTestFileRepositorySession()
+  if (!existingSession) {
+    await session.repository.chooseFolder()
+    const initial = await session.repository.initializeCleanTechnicalLibrary()
+    const snapshot = createEmptyTechnicalLibrarySnapshot()
+    await session.repository.save({ ...snapshot, catalog: structuredClone(DEFAULT_CATALOG) }, initial.generationId)
+    expect((await session.reopen().reconnect()).state).toBe('ready')
+  }
+  const view = render(<ComponentStudio onBack={() => undefined} repositoryFactory={() => session.repository}/>)
+  await waitFor(() => expect(screen.getByText('Repositorio físico conectado')).toBeTruthy(), { timeout: 15000 })
+  return { ...session, ...view }
+}
+
+async function saveStudio(repository: ReturnType<typeof createTestFileRepositorySession>['repository']) {
+  const priorNotice = document.querySelector('.cs-notice')?.textContent
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+  await waitFor(() => expect(document.querySelector('.cs-notice')?.textContent).not.toBe(priorNotice))
+  expect(screen.getByText(/Biblioteca guardada en archivos/)).toBeTruthy()
+  await repository.reconnect()
+  return repository.load()
+}
+
+beforeEach(() => { localStorage.clear(); vi.stubGlobal('showDirectoryPicker', async () => { throw new Error('El picker debe abrirse por acción manual.') }) })
+afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals() })
 
 describe('Estudio de Componentes', () => {
-  it('crea y renombra bibliotecas, conserva el ID y restaura catálogo y registro al reabrir', () => {
-    const { unmount } = render(<ComponentStudio onBack={() => undefined}/> )
+  it('crea y renombra bibliotecas, conserva el ID y restaura catálogo y registro al reabrir', async () => {
+    const session = await renderStudio()
     expect(screen.getByText('12 componentes')).toBeTruthy()
     expect(screen.getByRole('button', { name: /Todos los símbolos/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: /Sin clasificar/ }).textContent).toContain('12')
@@ -21,7 +48,7 @@ describe('Estudio de Componentes', () => {
     fireEvent.change(screen.getByLabelText(/Descripción de biblioteca/), { target: { value: 'Prueba de persistencia' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar biblioteca' }))
 
-    const initial = JSON.parse(localStorage.getItem(LIBRARY_REGISTRY_STORAGE_KEY)!) as { libraries: Array<{ id: string; name: string; description: string | null }> }
+    const initial = (await saveStudio(session.repository)).snapshot.registry
     const created = initial.libraries.find((item) => item.name === 'Biblioteca de Ensayo')!
     expect(created.description).toBe('Prueba de persistencia')
     expect([...document.querySelectorAll('.cs-library-select')].some((item) => item.textContent?.includes('Biblioteca de Ensayo'))).toBe(true)
@@ -31,30 +58,35 @@ describe('Estudio de Componentes', () => {
     expect(screen.getByText(`ID estable: ${created.id}`)).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Nombre de biblioteca'), { target: { value: 'Ensayo Eléctrico' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar biblioteca' }))
-    const renamed = JSON.parse(localStorage.getItem(LIBRARY_REGISTRY_STORAGE_KEY)!) as { libraries: Array<{ id: string; name: string }> }
-    expect(renamed.libraries.find((item) => item.name === 'Ensayo Eléctrico')?.id).toBe(created.id)
+    expect((await saveStudio(session.repository)).snapshot.registry.libraries.find((item) => item.name === 'Ensayo Eléctrico')?.id).toBe(created.id)
     expect(localStorage.getItem(CATALOG_STORAGE_KEY)).toBeNull()
 
-    unmount()
-    render(<ComponentStudio onBack={() => undefined}/> )
+    session.unmount()
+    const reopenedSession = { repository: session.reopen(), reopen: session.reopen }
+    await renderStudio(reopenedSession)
     fireEvent.click(screen.getByRole('button', { name: /Todos los símbolos/ }))
     expect([...document.querySelectorAll('.cs-library-select')].some((item) => item.textContent?.includes('Ensayo Eléctrico'))).toBe(true)
     expect(document.querySelectorAll('.cs-list button')).toHaveLength(12)
   })
 
-  it('no sobrescribe ni permite guardar sobre un registro de bibliotecas inválido', () => {
+  it('no sobrescribe ni permite guardar sobre un registro de bibliotecas inválido', async () => {
     const raw = '{"schemaVersion":999,"userData":"keep"}'
     localStorage.setItem(LIBRARY_REGISTRY_STORAGE_KEY, raw)
-    render(<ComponentStudio onBack={() => undefined}/> )
+    const session = createTestFileRepositorySession()
+    render(<ComponentStudio onBack={() => undefined} repositoryFactory={() => session.repository}/>)
 
     expect(screen.getByRole('status').textContent).toContain('no compatible')
     expect((screen.getByRole('button', { name: '＋ Nueva biblioteca' }) as HTMLButtonElement).disabled).toBe(true)
     expect(localStorage.getItem(LIBRARY_REGISTRY_STORAGE_KEY)).toBe(raw)
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    expect(setItem).not.toHaveBeenCalled()
+    expect(localStorage.getItem(LIBRARY_REGISTRY_STORAGE_KEY)).toBe(raw)
   })
 
-  it('navega a una categoría vacía, muestra la ruta y conserva el componente seleccionado fuera del filtro', () => {
-    render(<ComponentStudio onBack={() => undefined}/> )
-    fireEvent.click(screen.getAllByText('Categorías (6)')[0]!)
+  it('navega a una categoría vacía, muestra la ruta y conserva el componente seleccionado fuera del filtro', async () => {
+    await renderStudio()
+    fireEvent.click(screen.getAllByText('Categorías (12)')[0]!)
     const category = screen.getByRole('button', { name: /Interruptores\s*0/ })
     fireEvent.click(category)
 
@@ -70,16 +102,20 @@ describe('Estudio de Componentes', () => {
     expect(document.querySelectorAll('.cs-list .cs-list-symbol')).toHaveLength(12)
   })
 
-  it('filtra por membresía de categoría y mantiene la búsqueda dentro del filtro', () => {
+  it('filtra por membresía de categoría y mantiene la búsqueda dentro del filtro', async () => {
     const electricalLibraryId = 'library-electrical'
     const switchesCategoryId = `${electricalLibraryId}:1`
     const relayCategoryId = `${electricalLibraryId}:2`
-    localLibraryRepository.save({ ...structuredClone(DEFAULT_LIBRARY_REGISTRY), memberships: [
+    const session = await renderStudio()
+    const loaded = await session.repository.load()
+    await session.repository.save({ ...loaded.snapshot, registry: { ...loaded.snapshot.registry, memberships: [
       { symbolDefinitionId: 'generic.dc-source', libraryId: electricalLibraryId, categoryId: switchesCategoryId },
       { symbolDefinitionId: 'resistor', libraryId: electricalLibraryId, categoryId: relayCategoryId },
-    ] })
-    render(<ComponentStudio onBack={() => undefined}/> )
-    fireEvent.click(screen.getAllByText('Categorías (6)')[0]!)
+    ] } }, loaded.manifest.generationId)
+    session.unmount()
+    const reopenedSession = { repository: session.reopen(), reopen: session.reopen }
+    await renderStudio(reopenedSession)
+    fireEvent.click(screen.getAllByText('Categorías (12)')[0]!)
     fireEvent.click(screen.getByRole('button', { name: /Interruptores\s*1/ }))
 
     expect(document.querySelectorAll('.cs-list .cs-list-symbol')).toHaveLength(1)
@@ -90,12 +126,12 @@ describe('Estudio de Componentes', () => {
     expect(screen.getByLabelText('Ruta de navegación').textContent).toContain('Eléctrica / Interruptores')
   })
 
-  it('asocia un símbolo existente desde una categoría, persiste, retira solo la membresía y conserva la definición maestra', () => {
+  it('asocia un símbolo existente desde una categoría, persiste, retira solo la membresía y conserva la definición maestra', async () => {
     const catalogBefore = localComponentRepository.load()
     const sourceBefore = catalogBefore.components.find((item) => item.id === 'generic.spst-switch') ?? catalogBefore.components.find((item) => currentRevision(item).code === 'SPST-SWITCH')!
     const sourceSnapshot = structuredClone(sourceBefore)
-    const { unmount } = render(<ComponentStudio onBack={() => undefined}/> )
-    fireEvent.click(screen.getAllByText('Categorías (6)')[0]!)
+    const session = await renderStudio()
+    fireEvent.click(screen.getAllByText('Categorías (12)')[0]!)
     fireEvent.click(screen.getByRole('button', { name: /Interruptores\s*0/ }))
     fireEvent.click(screen.getByRole('button', { name: '＋ Asociar símbolo' }))
     expect(screen.getByRole('dialog', { name: 'Asociar símbolos existentes' })).toBeTruthy()
@@ -105,25 +141,26 @@ describe('Estudio de Componentes', () => {
 
     expect(document.querySelectorAll('.cs-list .cs-list-symbol')).toHaveLength(1)
     expect(screen.getByRole('button', { name: /SPST-SWITCH/ })).toBeTruthy()
-    expect(localLibraryRepository.load().memberships).toContainEqual({ symbolDefinitionId: sourceSnapshot.id, libraryId: 'library-electrical', categoryId: 'library-electrical:1' })
+    expect((await saveStudio(session.repository)).snapshot.registry.memberships).toContainEqual({ symbolDefinitionId: sourceSnapshot.id, libraryId: 'library-electrical', categoryId: 'library-electrical:1' })
     expect(localStorage.getItem(CATALOG_STORAGE_KEY)).toBeNull()
     expect(localComponentRepository.load().components.find((item) => item.id === sourceSnapshot.id)).toEqual(sourceSnapshot)
 
-    unmount()
-    render(<ComponentStudio onBack={() => undefined}/> )
-    fireEvent.click(screen.getAllByText('Categorías (6)')[0]!)
+    session.unmount()
+    await renderStudio({ repository: session.reopen(), reopen: session.reopen })
+    fireEvent.click(screen.getAllByText('Categorías (12)')[0]!)
     fireEvent.click(screen.getByRole('button', { name: /Interruptores\s*1/ }))
     expect(document.querySelectorAll('.cs-list .cs-list-symbol')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: 'Retirar Interruptor SPST genérico de Interruptores' }))
     expect(screen.getByText('No hay símbolos asociados a la categoría «Interruptores».')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Todos los símbolos/ }))
     expect(document.querySelectorAll('.cs-list .cs-list-symbol')).toHaveLength(12)
-    expect(localComponentRepository.load().components).toEqual(catalogBefore.components)
-    expect(localLibraryRepository.load().memberships).toEqual([])
+    const afterRemoval = await saveStudio(session.reopen())
+    expect(afterRemoval.snapshot.catalog.components).toEqual(catalogBefore.components)
+    expect(afterRemoval.snapshot.registry.memberships).toEqual([])
   })
 
-  it('permite iniciar la misma asociación desde Ubicación en bibliotecas de la ficha', () => {
-    render(<ComponentStudio onBack={() => undefined}/> )
+  it('permite iniciar la misma asociación desde Ubicación en bibliotecas de la ficha', async () => {
+    const session = await renderStudio()
     fireEvent.click(screen.getByRole('button', { name: /SPST-SWITCH/ }))
     expect(screen.getByLabelText('Ubicación en bibliotecas')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '＋ Asociar a biblioteca' }))
@@ -133,7 +170,7 @@ describe('Estudio de Componentes', () => {
     expect(screen.getByLabelText('Categoría de destino')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(localLibraryRepository.load().memberships).toEqual([])
+    expect((await session.repository.load()).snapshot.registry.memberships).toEqual([])
 
     fireEvent.click(screen.getByRole('button', { name: '＋ Asociar a biblioteca' }))
     fireEvent.change(screen.getByLabelText('Categoría de destino'), { target: { value: 'library-electrical:1' } })
@@ -145,7 +182,7 @@ describe('Estudio de Componentes', () => {
     fireEvent.change(screen.getByLabelText('Biblioteca de destino'), { target: { value: 'library-electronic' } })
     fireEvent.change(screen.getByLabelText('Categoría de destino'), { target: { value: 'library-electronic:2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar asociación' }))
-    const memberships = localLibraryRepository.load().memberships
+    const memberships = (await saveStudio(session.repository)).snapshot.registry.memberships
     expect(memberships).toHaveLength(3)
     expect(new Set(memberships.map((membership) => membership.symbolDefinitionId))).toEqual(new Set(['spst-switch']))
     expect(memberships.map((membership) => membership.categoryId)).toEqual(['library-electrical:1', 'library-electrical:2', 'library-electronic:2'])
@@ -154,28 +191,31 @@ describe('Estudio de Componentes', () => {
     ])
   })
 
-  it('crea y renombra categorías y subcategorías en la interfaz, persiste la jerarquía y conserva asociaciones y catálogo', () => {
+  it('crea y renombra categorías y subcategorías en la interfaz, persiste la jerarquía y conserva asociaciones y catálogo', async () => {
     const catalogBefore = localComponentRepository.load()
     const existingMembership = { symbolDefinitionId: 'spst-switch', libraryId: 'library-electrical', categoryId: 'library-electrical:1' }
-    localLibraryRepository.save({ ...structuredClone(DEFAULT_LIBRARY_REGISTRY), memberships: [existingMembership] }, new Set(catalogBefore.components.map((item) => item.id)))
-    const { unmount } = render(<ComponentStudio onBack={() => undefined}/> )
+    const session = await renderStudio()
+    const starting = await session.repository.load()
+    await session.repository.save({ ...starting.snapshot, registry: { ...starting.snapshot.registry, memberships: [existingMembership] } }, starting.manifest.generationId)
+    session.unmount()
+    await renderStudio({ repository: session.reopen(), reopen: session.reopen })
 
     fireEvent.click(document.querySelector('.cs-library-tree-item details summary')!)
     fireEvent.click(screen.getByRole('button', { name: 'Nueva categoría en Eléctrica' }))
     fireEvent.change(screen.getByLabelText('Nombre de categoría'), { target: { value: 'Generadores especiales' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar categoría' }))
-    const newRoot = localLibraryRepository.load().categories.find((item) => item.name === 'Generadores especiales')!
+    const newRoot = (await saveStudio(session.reopen())).snapshot.registry.categories.find((item) => item.name === 'Generadores especiales')!
     expect(newRoot.parentId).toBeNull()
     expect(document.querySelector('.cs-category-select')?.textContent).toContain('Interruptores')
     expect([...document.querySelectorAll('.cs-category-select')].some((item) => item.textContent?.includes('Generadores especiales'))).toBe(true)
 
     const generators = [...document.querySelectorAll<HTMLButtonElement>('.cs-category-select')].find((item) => item.textContent?.startsWith('Generadores') && !item.textContent.includes('especiales'))!
-    const generatorsId = localLibraryRepository.load().categories.find((item) => item.name === 'Generadores')!.id
+    const generatorsId = (await session.repository.load()).snapshot.registry.categories.find((item) => item.name === 'Generadores')!.id
     fireEvent.click(generators)
     fireEvent.click(screen.getByRole('button', { name: 'Nueva subcategoría de Generadores' }))
     fireEvent.change(screen.getByLabelText('Nombre de categoría'), { target: { value: 'Generadores AC' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar categoría' }))
-    const child = localLibraryRepository.load().categories.find((item) => item.name === 'Generadores AC')!
+    const child = (await saveStudio(session.reopen())).snapshot.registry.categories.find((item) => item.name === 'Generadores AC')!
     expect(child.parentId).toBe(generatorsId)
     expect(document.querySelector('.cs-category-children')?.textContent).toContain('Generadores AC')
 
@@ -183,15 +223,18 @@ describe('Estudio de Componentes', () => {
     expect(screen.getByText(`ID estable: ${child.id}`)).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Nombre de categoría'), { target: { value: 'Generadores de corriente alterna' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar categoría' }))
-    expect(localLibraryRepository.load().categories.find((item) => item.id === child.id)).toMatchObject({ id: child.id, parentId: child.parentId, name: 'Generadores de corriente alterna' })
-    expect(localLibraryRepository.load().memberships).toEqual([existingMembership])
+    const saved = await saveStudio(session.reopen())
+    expect(saved.snapshot.registry.categories.find((item) => item.id === child.id)).toMatchObject({ id: child.id, parentId: child.parentId, name: 'Generadores de corriente alterna' })
+    expect(saved.snapshot.registry.memberships).toEqual([existingMembership])
     expect(localComponentRepository.load().components).toEqual(catalogBefore.components)
     expect(localStorage.getItem(CATALOG_STORAGE_KEY)).toBeNull()
 
-    unmount()
-    render(<ComponentStudio onBack={() => undefined}/> )
-    fireEvent.click(screen.getByText(/Categorías \(8\)/))
-    fireEvent.click(screen.getByRole('button', { name: 'Expandir Generadores' }))
+    session.unmount()
+    const reopenedSession = { repository: session.reopen(), reopen: session.reopen }
+    await renderStudio(reopenedSession)
+    fireEvent.click(screen.getByText(/Categorías \(14\)/))
+    const generatorToggle = screen.queryByRole('button', { name: 'Expandir Generadores' }) ?? screen.getByRole('button', { name: 'Contraer Generadores' })
+    if (generatorToggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(generatorToggle)
     const persistedChild = [...document.querySelectorAll<HTMLButtonElement>('.cs-category-select')].find((item) => item.textContent?.startsWith('Generadores de corriente alterna'))!
     expect(persistedChild).toBeTruthy()
     fireEvent.click(persistedChild)
@@ -200,28 +243,29 @@ describe('Estudio de Componentes', () => {
     expect([...document.querySelectorAll('.cs-category-select')].some((item) => item.textContent?.includes('Generadores de corriente alterna'))).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Expandir Generadores' }))
     expect([...document.querySelectorAll('.cs-category-select')].some((item) => item.textContent?.includes('Generadores de corriente alterna'))).toBe(true)
-    expect(localLibraryRepository.load().categories.find((item) => item.id === newRoot.id)?.id).toBe(newRoot.id)
-    expect(localLibraryRepository.load().memberships).toEqual([existingMembership])
+    const persisted = await reopenedSession.repository.load()
+    expect(persisted.snapshot.registry.categories.find((item) => item.id === newRoot.id)?.id).toBe(newRoot.id)
+    expect(persisted.snapshot.registry.memberships).toEqual([existingMembership])
   })
 
-  it('presenta el catálogo genérico y permite crear una definición en borrador', () => {
-    render(<ComponentStudio onBack={() => undefined}/>)
+  it('presenta el catálogo genérico y permite crear una definición en borrador', async () => {
+    await renderStudio()
     expect(screen.getByText('12 componentes')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /Crear componente/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Nuevo componente/ }))
     expect(screen.getByDisplayValue('Componente nuevo')).toBeTruthy()
     expect(screen.getByDisplayValue(/^CUSTOM-/)).toBeTruthy()
   })
 
-  it('expone las secciones técnicas y el diseñador como pestaña principal', () => {
-    render(<ComponentStudio onBack={() => undefined}/>)
+  it('expone las secciones técnicas y el diseñador como pestaña principal', async () => {
+    await renderStudio()
     for (const tab of ['Identificación', 'Símbolo', 'Terminales', 'Características', 'Estados y posiciones', 'Comportamiento', 'Fallas', 'Validación']) {
       expect(screen.getByRole('button', { name: tab })).toBeTruthy()
     }
   })
 
-  it('coloca un terminal identificado sobre la geometría local', () => {
-    render(<ComponentStudio onBack={() => undefined}/>)
-    fireEvent.click(screen.getByRole('button', { name: /Crear componente/ }))
+  it('coloca un terminal identificado sobre la geometría local', async () => {
+    await renderStudio()
+    fireEvent.click(screen.getByRole('button', { name: /Nuevo componente/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Terminales' }))
     fireEvent.click(screen.getByRole('button', { name: '＋ Terminal' }))
     const canvas = document.querySelector('.cs-vector-canvas')!
@@ -230,8 +274,33 @@ describe('Estudio de Componentes', () => {
     expect(screen.getByDisplayValue('P1')).toBeTruthy()
   })
 
-  it('crea una revisión nueva sin mutar la versión anterior', () => {
-    render(<ComponentStudio onBack={() => undefined}/>)
+  it('permite seleccionar P1 y P2 con Ctrl y Mayús sin cambiar sus coordenadas', async () => {
+    await renderStudio()
+    fireEvent.click(screen.getByRole('button', { name: /Válvula neumática genérica/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Símbolo' }))
+    const canvas = document.querySelector<SVGSVGElement>('.cs-vector-canvas')!
+    const p1 = canvas.querySelector<SVGGElement>('[data-port-id="p1"]')!
+    const p2 = canvas.querySelector<SVGGElement>('[data-port-id="p2"]')!
+    const clickPort = (port: SVGGElement, modifiers: { ctrlKey?: boolean; shiftKey?: boolean } = {}) => {
+      fireEvent.pointerDown(port, { pointerId: 1, button: 0, clientX: 25, clientY: 25, ...modifiers })
+      fireEvent.pointerUp(port, { pointerId: 1, button: 0, clientX: 25, clientY: 25, ...modifiers })
+    }
+
+    clickPort(p1)
+    clickPort(p2, { ctrlKey: true })
+    expect(canvas.getAttribute('data-selected-port-ids')).toBe('p1,p2')
+    expect(screen.getByText('2 terminales seleccionados')).toBeTruthy()
+    expect(screen.getByText('X 0 · Y 40')).toBeTruthy()
+    expect(screen.getByText('X 90 · Y 40')).toBeTruthy()
+
+    clickPort(p1, { ctrlKey: true })
+    expect(canvas.getAttribute('data-selected-port-ids')).toBe('p2')
+    clickPort(p1, { shiftKey: true })
+    expect(canvas.getAttribute('data-selected-port-ids')).toBe('p1,p2')
+  })
+
+  it('crea una revisión nueva sin mutar la versión anterior', async () => {
+    await renderStudio()
     fireEvent.click(screen.getByRole('button', { name: 'Nueva revisión' }))
     expect(screen.getByText('Revisión actual · 0.2.0')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Validación' }))
@@ -239,21 +308,22 @@ describe('Estudio de Componentes', () => {
     expect(screen.getByText('v0.2.0')).toBeTruthy()
   })
 
-  it('guarda una variante de Nivel 1 separada del símbolo técnico Nivel 3', () => {
-    render(<ComponentStudio onBack={() => undefined}/>)
-    fireEvent.click(screen.getByRole('button', { name: /Crear componente/ }))
+  it('guarda una variante de Nivel 1 separada del símbolo técnico Nivel 3', async () => {
+    const session = await renderStudio()
+    fireEvent.click(screen.getByRole('button', { name: /Nuevo componente/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Símbolo' }))
     fireEvent.change(screen.getByLabelText('Nivel de representación'), { target: { value: '1' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar variante de Nivel 1' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
-    expect(screen.getByText('Catálogo guardado en este navegador')).toBeTruthy()
-    const saved = localComponentRepository.load().components.find((item) => item.id.startsWith('custom-'))
+    const savedSnapshot = await saveStudio(session.repository)
+    const saved = savedSnapshot.snapshot.catalog.components.find((item) => item.id.startsWith('custom-'))
     expect(saved).toBeDefined()
     expect(currentRevision(saved!).symbolVariants?.map((item) => item.level)).toContain(1)
+    expect(screen.getByText(/Biblioteca guardada en archivos/)).toBeTruthy()
+    expect(localStorage.getItem('aerocircuit.component-studio.db03-pending.v1')).toBeNull()
   })
 
-  it('registra un ensayo en almacenamiento aislado sin modificar el catálogo maestro', () => {
-    render(<ComponentStudio onBack={() => undefined}/>)
+  it('registra un ensayo en almacenamiento aislado sin modificar el catálogo maestro', async () => {
+    await renderStudio()
     const catalogBefore = localStorage.getItem(CATALOG_STORAGE_KEY)
     fireEvent.click(screen.getByRole('button', { name: 'Probar en laboratorio' }))
     fireEvent.click(screen.getByRole('button', { name: /Crear ensayo desde/ }))
@@ -268,9 +338,10 @@ describe('Estudio de Componentes', () => {
     expect(localStorage.getItem(CATALOG_STORAGE_KEY)).toBe(catalogBefore)
   })
 
-  it('configura posiciones discretas/intermedias, geometría independiente y transiciones en ambos sentidos', () => {
-    render(<ComponentStudio onBack={() => undefined}/> )
+  it('configura posiciones discretas/intermedias, geometría independiente y transiciones en ambos sentidos', async () => {
+    const session = await renderStudio()
     const semanticPortIds = currentRevision(localComponentRepository.load().components.find((item) => item.id === 'generic.dc-source')!).ports.map((port) => port.id)
+    fireEvent.click(screen.getByRole('button', { name: 'Nueva revisión' }))
     fireEvent.click(screen.getByRole('button', { name: 'Estados y posiciones' }))
     fireEvent.change(screen.getByLabelText('Naturaleza funcional'), { target: { value: 'active' } })
     fireEvent.change(screen.getByLabelText('Nombre de nueva posición'), { target: { value: 'Reposo' } })
@@ -294,21 +365,20 @@ describe('Estudio de Componentes', () => {
     fireEvent.change(screen.getByLabelText('Desde posición'), { target: { value: secondId } })
     fireEvent.change(screen.getByLabelText('Hasta posición'), { target: { value: firstId } })
     fireEvent.click(screen.getByRole('button', { name: '＋ Añadir transición' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
-    expect(screen.getByText('Catálogo guardado en este navegador')).toBeTruthy()
-    const saved = localComponentRepository.load().components.find((item) => item.id === 'generic.dc-source')!
+    const savedSnapshot = await saveStudio(session.repository)
+    const saved = savedSnapshot.snapshot.catalog.components.find((item) => item.id === 'generic.dc-source')!
     const model = currentRevision(saved).behavior.operationalModel!
     expect(model.functionalNature).toBe('active')
     expect(model.positions.map((position) => position.id)).toEqual([firstId, secondId, thirdId, duplicateId])
     expect(model.positions.find((position) => position.id === secondId)?.kind).toBe('intermediate')
     expect(model.positions.filter((position) => position.initial)).toHaveLength(1)
     expect(model.transitions.map((transition) => [transition.fromPositionId, transition.toPositionId])).toEqual([[firstId, secondId], [secondId, firstId]])
-    expect(saved.revisions[0]?.stateVariants?.map((variant) => variant.stateId)).toEqual([firstId, duplicateId])
+    expect(currentRevision(saved).stateVariants?.map((variant) => variant.stateId)).toEqual([firstId, duplicateId])
     expect(currentRevision(saved).ports.map((port) => port.id)).toEqual(semanticPortIds)
   })
 
-  it('hace visible el flujo de estados, comandos y eliminación confirmada', () => {
-    render(<ComponentStudio onBack={() => undefined}/> )
+  it('hace visible el flujo de estados, comandos y eliminación confirmada', async () => {
+    await renderStudio()
     fireEvent.click(screen.getByRole('button', { name: 'Estados y posiciones' }))
     fireEvent.change(screen.getByLabelText('Nombre de nueva posición'), { target: { value: 'Abierto' } })
     fireEvent.click(screen.getByRole('button', { name: '＋ Añadir posición' }))
@@ -328,8 +398,9 @@ describe('Estudio de Componentes', () => {
     expect(screen.getByLabelText('Etiqueta Abierto')).toBeTruthy()
   })
 
-  it('requiere responsable y evidencia, luego completa aprobación interna', () => {
-    render(<ComponentStudio onBack={() => undefined}/> )
+  it('requiere responsable y evidencia, luego completa aprobación interna', async () => {
+    const session = await renderStudio()
+    fireEvent.click(screen.getByRole('button', { name: 'Nueva revisión' }))
     fireEvent.click(screen.getByRole('button', { name: 'Validación' }))
     fireEvent.click(screen.getByRole('button', { name: 'Iniciar ensayo' }))
     expect(screen.getByText('Indique el responsable de esta etapa.')).toBeTruthy()
@@ -342,7 +413,101 @@ describe('Estudio de Componentes', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Aprobar para biblioteca' }))
     expect(screen.getByText('Aprobación interna para biblioteca registrada con evidencia.')).toBeTruthy()
     expect(screen.getByText('Estado: approved_for_library')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
-    expect(localComponentRepository.load().components.find((item) => item.id === 'generic.dc-source')?.revisions[0]?.reviewWorkflow?.externalApproval).toBe('none')
+    const saved = await saveStudio(session.repository)
+    expect(currentRevision(saved.snapshot.catalog.components.find((item) => item.id === 'generic.dc-source')!).reviewWorkflow?.externalApproval).toBe('none')
+  })
+
+  it('muestra las ocho bibliotecas y sus categorías con catálogo vacío y permite crear un componente', async () => {
+    const session = createTestFileRepositorySession()
+    await session.repository.chooseFolder()
+    await session.repository.initializeCleanTechnicalLibrary()
+    render(<ComponentStudio onBack={() => undefined} repositoryFactory={() => session.repository} />)
+    await waitFor(() => {
+      expect(screen.getByText('Catálogo vacío · crea un componente para iniciar')).toBeTruthy()
+    })
+    expect(screen.getByText('Sin componente seleccionado')).toBeTruthy()
+    expect(screen.getByText('0 componentes')).toBeTruthy()
+    for (const libraryName of [
+      'Eléctrica',
+      'Electrónica',
+      'Hidráulica',
+      'Neumática',
+      'Mecánica',
+      'Instrumentación y sensores',
+      'Cableado e interconexión',
+      'Electromecánica',
+    ]) {
+      expect(screen.getByRole('button', { name: new RegExp(`^▸${libraryName}`) })).toBeTruthy()
+    }
+    const electricalItem = screen.getByRole('button', { name: /^▸Eléctrica/ }).closest('.cs-library-tree-item')!
+    const summary = electricalItem.querySelector('summary')!
+    fireEvent.click(summary)
+    expect(electricalItem.querySelectorAll('.cs-category-select').length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: '＋ Nuevo componente' }))
+    await waitFor(() => {
+      expect(document.querySelector('.cs-vector-canvas')).toBeTruthy()
+    })
+    expect(screen.getByText('1 componentes')).toBeTruthy()
+  })
+
+  it('selecciona el signo + de Fuente DC genérica por recuadro (Inclusión e Intersección), agrupa, edita trazo en lote y deshace atómicamente', async () => {
+    await renderStudio()
+    const canvas = document.querySelector<SVGSVGElement>('.cs-vector-canvas')!
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 90, bottom: 80, width: 90, height: 80, toJSON: () => ({}),
+    })
+
+    // Marquee Inclusión sobre el signo + (M 39 34 H 51 y M 45 28 V 40) + click sintético tras pointerup
+    fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 35, clientY: 25 })
+    fireEvent.pointerMove(canvas, { pointerId: 1, button: 0, clientX: 55, clientY: 43 })
+    fireEvent.pointerUp(canvas, { pointerId: 1, button: 0, clientX: 55, clientY: 43 })
+    fireEvent.click(canvas, { clientX: 55, clientY: 43 })
+
+    expect(screen.getByText('Trazo de la selección (2)')).toBeTruthy()
+    expect(screen.getByText('2 objetos seleccionados')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Agrupar (Ctrl+G)' })).toBeTruthy()
+
+    // Arrastre conjunto desde el recuadro común
+    const selectionBox = document.querySelector<SVGRectElement>('[data-selection-box="true"]')!
+    expect(selectionBox).toBeTruthy()
+    fireEvent.pointerDown(selectionBox, { pointerId: 3, button: 0, clientX: 45, clientY: 34 })
+    fireEvent.pointerMove(canvas, { pointerId: 3, button: 0, clientX: 50, clientY: 39 })
+    fireEvent.pointerUp(canvas, { pointerId: 3, button: 0, clientX: 50, clientY: 39 })
+
+    // Escalado conjunto desde el handle de esquina inferior derecha
+    const resizeHandle = document.querySelector<SVGRectElement>('[data-selection-handle="3"]')!
+    expect(resizeHandle).toBeTruthy()
+    fireEvent.pointerDown(resizeHandle, { pointerId: 4, button: 0, clientX: 56, clientY: 45 })
+    fireEvent.pointerMove(canvas, { pointerId: 4, button: 0, clientX: 62, clientY: 51 })
+    fireEvent.pointerUp(canvas, { pointerId: 4, button: 0, clientX: 62, clientY: 51 })
+
+    // Deshacer atómico del escalado en 1 paso
+    fireEvent.click(screen.getByRole('button', { name: 'Deshacer' }))
+
+    // Shift + marquee cubriendo las 2 líneas del + y la línea del - (3 objetos) + click posterior
+    fireEvent.pointerDown(canvas, { pointerId: 2, button: 0, clientX: 35, clientY: 25, shiftKey: true })
+    fireEvent.pointerMove(canvas, { pointerId: 2, button: 0, clientX: 55, clientY: 52, shiftKey: true })
+    fireEvent.pointerUp(canvas, { pointerId: 2, button: 0, clientX: 55, clientY: 52, shiftKey: true })
+    fireEvent.click(canvas, { clientX: 55, clientY: 52, shiftKey: true })
+
+    expect(screen.getByText('Trazo de la selección (3)')).toBeTruthy()
+    expect(screen.getByText('3 objetos seleccionados')).toBeTruthy()
+
+    // Agrupar
+    fireEvent.click(screen.getByRole('button', { name: 'Más acciones' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Agrupar' }))
+    expect(screen.getByText('1 objeto(s) seleccionado(s) · Área: inclusión completa · ajuste a cuadrícula activo')).toBeTruthy()
+
+    // Edición de trazo en lote
+    fireEvent.change(screen.getByLabelText('Espesor de línea'), { target: { value: '3.2' } })
+    expect((screen.getByLabelText('Espesor de línea') as HTMLInputElement).value).toBe('3.2')
+
+    // Deshacer atómico
+    fireEvent.click(screen.getByRole('button', { name: 'Deshacer' }))
+    expect((screen.getByLabelText('Espesor de línea') as HTMLInputElement).value).not.toBe('3.2')
+
+    // Rehacer
+    fireEvent.click(screen.getByRole('button', { name: 'Rehacer' }))
+    expect((screen.getByLabelText('Espesor de línea') as HTMLInputElement).value).toBe('3.2')
   })
 })
